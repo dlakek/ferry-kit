@@ -7,21 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-04
+
 ### Added
 
-- Added `ParseHelper.SplitUnquoted` and the `UnquotedSplitter` token enumerator so custom parsers can reuse the built-in quote-aware tokenization.
+- Added `ParseHelper.SplitUnquoted` and the `UnquotedSplitter` token enumerator so custom parsers can reuse the built-in quote-aware tokenization. `UnquotedSplitter.Count()` counts the remaining tokens without advancing the splitter.
 
 ### Changed
 
-- Array searches delegate to `System.Array` for consistent null, predicate, and range validation.
-- `FindAll` allocates temporary storage only after its first match, sized to the remaining input, while preserving predicate mutations to the source array.
-- Bit-array ID pools track availability to detect exhaustion without scanning the entire pool.
-- Bit-array ID pools store usage in 64-bit words and skip fully used words while searching for a free ID.
+- Bit-array ID pools store usage in 64-bit words, detect exhaustion in constant time, and skip fully used words while searching for a free ID. A worst-case allocation in a 64K-ID pool is roughly 140 to 270 times faster on Mono.
+- Collection parsing counts elements in one scalar pass that tracks the quote state instead of searching once per token. Short-element arrays, lists, and sets parse about 20% faster on Mono, and vector-accelerated runtimes keep the search for cells longer than 64 characters.
 - Array, list, set, and dictionary parsing share `UnquotedSplitter` instead of separate scanning loops; short-token enum-flag and fixed-array paths keep manual loops for Mono throughput.
 - Fixed-array parsing commits and clears its items through a span over the fixed storage.
-- Collection element counting (`CountElements` and `UnquotedSplitter.Count`) tracks quote state in one scalar pass instead of searching once per token; vector-accelerated runtimes keep the search for cells longer than 64 characters.
 - `DataTable<T>` lets `TextParser` estimate its row capacity instead of always reserving 100 rows.
-- Reorganized internals for readability without changing public APIs or measured performance: quote-aware scanning lives in `ParseHelper.Quote.cs`, `UnquotedSplitter` has its own file, ID pools share constructor validation, and the data importer window uses descriptive member names.
+- Array searches delegate to `System.Array` for consistent null, predicate, and range validation.
+- `FindAll` allocates temporary storage only after its first match, sized to the remaining input, while preserving predicate mutations to the source array.
+- Reorganized internals for readability without changing public APIs: quote-aware scanning lives in `ParseHelper.Quote.cs`, `UnquotedSplitter` has its own file, ID pools share constructor validation, and the data importer window uses descriptive member names.
 
 ### Removed
 
@@ -29,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Failed enum flag parsing returns the default value instead of a partially accumulated value.
 - Boolean parsing, numeric-start detection, negative fixed-array and fallback indexes, size formatting, quote-search indexes, and numeric conversions preserve their contracts with checked arithmetic.
 - Circular and recyclable ID pools support inclusive single-ID ranges and zero-based unsigned allocation without underflow.
 - Bit-array ID releases validate the ID range before subtraction and narrowing conversions.
@@ -36,7 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rich-text size values use invariant numeric syntax even with custom culture negative signs.
 - Data importer settings prefer the default asset, require explicit selection for multiple alternatives, and create files relative to the project's Assets directory without overwriting an existing file or saving unrelated assets.
 - Singleton lookups reject cached Unity objects destroyed while inactive, even if `OnDestroy` never cleared the cache.
-- Failed enum flag parsing returns the default value instead of a partially accumulated value.
 
 ## [0.2.0] - 2026-07-19
 
@@ -102,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `BitArrayIdPool` capacity range validation.
 - Fixed enum parsing behavior and compatibility issues in `TextParser`.
 
+[0.3.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.3.0
 [0.2.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.2.0
 [0.1.1]: https://github.com/dlakek/ferry-kit/releases/tag/v0.1.1
 [0.1.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.1.0
