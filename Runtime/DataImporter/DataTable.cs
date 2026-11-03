@@ -7,7 +7,7 @@ namespace FerryKit
     public abstract class DataTableBase : ScriptableObject
     {
         protected const string _menuPath = "DataTables/";
-        protected const int _reserveLine = 100;
+        protected const int _reserveLine = 0; // Lets TextParser estimate the row capacity from the source.
 
         public abstract bool Load(string source);
     }

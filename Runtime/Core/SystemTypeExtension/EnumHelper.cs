@@ -5,6 +5,10 @@ using System.Runtime.CompilerServices;
 
 namespace FerryKit.Core
 {
+    /// <summary>
+    /// Enum metadata, lookup, and parsing backed by lazily initialized per-type caches,
+    /// so repeated calls avoid reflection, boxing, and allocation.
+    /// </summary>
     public static class EnumHelper
     {
         private const int _linearValueThreshold = 16;
@@ -58,6 +62,10 @@ namespace FerryKit.Core
             return result;
         }
 
+        /// <summary>
+        /// Uses a string-keyed dictionary for exact names so a string input avoids span comparisons;
+        /// padded input falls back to the span path when <paramref name="ignoreSpace"/> is set.
+        /// </summary>
         [MethodImpl(Opt.Inline)]
         public static bool TryParse<T>(this string value, out T result, bool ignoreCase = false, bool ignoreSpace = true) where T : struct, Enum
         {
@@ -88,6 +96,7 @@ namespace FerryKit.Core
             return value.TryParseUnchecked(out result, ignoreCase, ignoreSpace);
         }
 
+        // Unchecked variants accept any T; callers guarantee that T is an enum.
         [MethodImpl(Opt.Inline)]
         internal static bool TryParseUnchecked<T>(this ReadOnlySpan<char> value, out T result, bool ignoreCase = false, bool ignoreSpace = true)
         {
@@ -146,6 +155,7 @@ namespace FerryKit.Core
             throw new NotSupportedException($"Enum '{typeof(T)}' uses an unsupported storage size: {Unsafe.SizeOf<T>()} bytes.");
         }
 
+        // Per-type caches. Each one initializes lazily on first use of its feature.
         private static class ValueCache<T>
         {
             public static readonly T[] Values = (T[])Enum.GetValues(typeof(T));
@@ -155,38 +165,6 @@ namespace FerryKit.Core
         private static class NameCache<T>
         {
             public static readonly string[] Values = Enum.GetNames(typeof(T));
-        }
-
-        private static class NumericCache<T>
-        {
-            private const NumberStyles _style = NumberStyles.Integer;
-
-            private static readonly TypeCode _underlyingTypeCode = Type.GetTypeCode(Enum.GetUnderlyingType(typeof(T)));
-
-            public static bool TryParse(ReadOnlySpan<char> str, out T result) => _underlyingTypeCode switch
-            {
-                TypeCode.SByte => TryParsedValue(sbyte.TryParse(str, _style, _format, out sbyte value), value, out result),
-                TypeCode.Byte => TryParsedValue(byte.TryParse(str, _style, _format, out byte value), value, out result),
-                TypeCode.Int16 => TryParsedValue(short.TryParse(str, _style, _format, out short value), value, out result),
-                TypeCode.UInt16 => TryParsedValue(ushort.TryParse(str, _style, _format, out ushort value), value, out result),
-                TypeCode.Int32 => TryParsedValue(int.TryParse(str, _style, _format, out int value), value, out result),
-                TypeCode.UInt32 => TryParsedValue(uint.TryParse(str, _style, _format, out uint value), value, out result),
-                TypeCode.Int64 => TryParsedValue(long.TryParse(str, _style, _format, out long value), value, out result),
-                TypeCode.UInt64 => TryParsedValue(ulong.TryParse(str, _style, _format, out ulong value), value, out result),
-                _ => Fail(out result)
-            };
-
-            [MethodImpl(Opt.Inline)]
-            private static bool TryParsedValue<TValue>(bool success, TValue value, out T result) where TValue : struct => success
-                ? ValueLookupCache<T>.TryGetValue(Unsafe.As<TValue, T>(ref value), out result)
-                : Fail(out result);
-
-            [MethodImpl(Opt.Inline)]
-            private static bool Fail(out T result)
-            {
-                result = default;
-                return false;
-            }
         }
 
         private static class ValueLookupCache<T>
@@ -275,6 +253,39 @@ namespace FerryKit.Core
             }
         }
 
+        private static class NumericCache<T>
+        {
+            private const NumberStyles _style = NumberStyles.Integer;
+
+            private static readonly TypeCode _underlyingTypeCode = Type.GetTypeCode(Enum.GetUnderlyingType(typeof(T)));
+
+            public static bool TryParse(ReadOnlySpan<char> str, out T result) => _underlyingTypeCode switch
+            {
+                TypeCode.SByte => TryLookup(sbyte.TryParse(str, _style, _format, out sbyte value), value, out result),
+                TypeCode.Byte => TryLookup(byte.TryParse(str, _style, _format, out byte value), value, out result),
+                TypeCode.Int16 => TryLookup(short.TryParse(str, _style, _format, out short value), value, out result),
+                TypeCode.UInt16 => TryLookup(ushort.TryParse(str, _style, _format, out ushort value), value, out result),
+                TypeCode.Int32 => TryLookup(int.TryParse(str, _style, _format, out int value), value, out result),
+                TypeCode.UInt32 => TryLookup(uint.TryParse(str, _style, _format, out uint value), value, out result),
+                TypeCode.Int64 => TryLookup(long.TryParse(str, _style, _format, out long value), value, out result),
+                TypeCode.UInt64 => TryLookup(ulong.TryParse(str, _style, _format, out ulong value), value, out result),
+                _ => Fail(out result)
+            };
+
+            [MethodImpl(Opt.Inline)]
+            private static bool TryLookup<TValue>(bool success, TValue value, out T result) where TValue : struct => success
+                ? ValueLookupCache<T>.TryGetValue(Unsafe.As<TValue, T>(ref value), out result)
+                : Fail(out result);
+
+            [MethodImpl(Opt.Inline)]
+            private static bool Fail(out T result)
+            {
+                result = default;
+                return false;
+            }
+        }
+
+        // Comparison modes select a cache instantiation at compile time.
         private readonly struct OrdinalMode { }
         private readonly struct IgnoreCaseMode { }
 

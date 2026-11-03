@@ -1,6 +1,8 @@
 using NUnit.Framework;
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using UnityEngine;
 using CoreBuilder = FerryKit.Core.StringBuilderHelper;
@@ -98,6 +100,72 @@ namespace FerryKit.Core.Tests.Functional
             }
         }
 
+        [Test]
+        public void UnquotedSplitter_MatchesScalarReferenceTokenization()
+        {
+            char[] alphabet = { 'a', ';', '"', '\\' };
+            var expected = new List<string>();
+            var actual = new List<string>();
+            for (int length = 0, combinations = 1; length <= 6; ++length, combinations *= alphabet.Length)
+            {
+                var buffer = new char[length];
+                for (int code = 0; code < combinations; ++code)
+                {
+                    int value = code;
+                    for (int i = 0; i < length; ++i, value /= alphabet.Length)
+                        buffer[i] = alphabet[value % alphabet.Length];
+                    string text = new(buffer);
+                    foreach (QuoteEscapeMode mode in Enum.GetValues(typeof(QuoteEscapeMode)))
+                    {
+                        expected.Clear();
+                        for (int begin = 0; begin < text.Length;)
+                        {
+                            int index = ReferenceUnquotedSeparator(text, begin, mode);
+                            expected.Add(index == -1 ? text[begin..] : text[begin..index]);
+                            begin = index == -1 ? text.Length : index + 1;
+                        }
+                        // Quote and backslash separators use the search-based fallback; ';' also matches the scalar reference.
+                        foreach (char separator in new[] { ';', '"', '\\' })
+                        {
+                            actual.Clear();
+                            var splitter = text.AsSpan().SplitUnquoted(separator, mode);
+                            int count = splitter.Count();
+                            foreach (var token in splitter)
+                                actual.Add(token.ToString());
+                            bool tokensMatch = separator != ';' || actual.SequenceEqual(expected);
+                            int countElements = text.AsSpan().CountElements(separator, mode);
+                            if (!tokensMatch || count != actual.Count || countElements != Math.Max(1, actual.Count))
+                                Assert.Fail($"Split mismatch: {text}, mode={mode}, separator={separator}, expected=[{string.Join("|", expected)}], actual=[{string.Join("|", actual)}], count={count}, countElements={countElements}.");
+                        }
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void UnquotedSplitter_CountMatchesEnumerationForLongCells()
+        {
+            // Long cells can take a different counting path from short cells on vector-accelerated runtimes.
+            char[] alphabet = { 'a', 'b', ';', '"', '\\' };
+            var random = new System.Random(7);
+            for (int sample = 0; sample < 500; ++sample)
+            {
+                var buffer = new char[random.Next(1, 300)];
+                for (int i = 0; i < buffer.Length; ++i)
+                    buffer[i] = alphabet[random.Next(alphabet.Length)];
+                string text = new(buffer);
+                foreach (QuoteEscapeMode mode in Enum.GetValues(typeof(QuoteEscapeMode)))
+                {
+                    var splitter = text.AsSpan().SplitUnquoted(';', mode);
+                    int enumerated = 0;
+                    foreach (var _ in splitter)
+                        ++enumerated;
+                    if (splitter.Count() != enumerated)
+                        Assert.Fail($"Count mismatch: {text}, mode={mode}, count={splitter.Count()}, enumerated={enumerated}.");
+                }
+            }
+        }
+
         private static int ReferenceUnquotedSeparator(string text, int start, QuoteEscapeMode mode)
         {
             if (start < 0 || start >= text.Length)
@@ -160,6 +228,21 @@ namespace FerryKit.Core.Tests.Functional
             Assert.That(CoreString.Truncate("abcdef".AsSpan(), 2), Is.EqualTo(".."));
             Assert.That(CoreString.ToCamelCase("URLValue"), Is.EqualTo("urlValue"));
             Assert.That(CoreString.ToPascalCase("value".AsSpan()), Is.EqualTo("Value"));
+        }
+
+        [Test]
+        public void CaseAndTruncateHelpers_StringAndSpanOverloadsAgreeForLongInputs()
+        {
+            string tail = new('a', 600);
+            string acronym = "URLValue" + tail;
+            Assert.That(CoreString.ToCamelCase(acronym), Is.EqualTo("urlValue" + tail));
+            Assert.That(CoreString.ToCamelCase(acronym.AsSpan()), Is.EqualTo("urlValue" + tail));
+            Assert.That(CoreString.ToCamelCase("Url"), Is.EqualTo("url"));
+            Assert.That(CoreString.ToPascalCase(tail), Is.EqualTo("A" + tail[1..]));
+            Assert.That(CoreString.ToPascalCase(tail.AsSpan()), Is.EqualTo("A" + tail[1..]));
+            Assert.That(CoreString.Truncate(tail, 550), Is.EqualTo(tail[..547] + "..."));
+            Assert.That(CoreString.Truncate(tail.AsSpan(), 550, "~"), Is.EqualTo(tail[..549] + "~"));
+            Assert.That(CoreString.Truncate(tail, 600), Is.SameAs(tail));
         }
 
         [Test]

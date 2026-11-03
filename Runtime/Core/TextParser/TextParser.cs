@@ -6,6 +6,7 @@ namespace FerryKit.Core
 {
     /// <summary>
     /// A general-purpose parser primarily used for CSV parsing, but implemented to be able to parse other forms of text as well.
+    /// Whitespace-only lines are skipped, and every row must consume all of its columns.
     /// </summary>
     public static class TextParser
     {
@@ -13,25 +14,23 @@ namespace FerryKit.Core
         private const int _capacitySampleLength = 4096;
         private const int _maximumEstimatedCapacity = 1024;
 
+        // The default-policy and explicit-policy row loops stay separate on purpose:
+        // routing both through a shared adapter measured slower on Mono.
         public static List<T> Parse<T>(this string text, int reserveLine = 0, bool skipFirstLine = false)
             where T : IParsable, new()
         {
             if (string.IsNullOrWhiteSpace(text))
                 return new();
 
-            var splitter = new LineSplitter<DefaultPolicy>(text, default);
-            var reader = new LineReader(default);
             var result = new List<T>(GetInitialCapacity(text, reserveLine, ParsePolicyDefaults.EscapeMode));
-            if (skipFirstLine)
-            {
-                splitter.MoveNext();
-            }
-            var line = splitter.Current;
+            var lines = CreateLineSplitter<DefaultPolicy>(text, default, skipFirstLine);
+            var reader = new LineReader(default);
+            ReadOnlySpan<char> line = default;
             try
             {
-                while (splitter.MoveNext())
+                while (lines.MoveNext())
                 {
-                    line = splitter.Current;
+                    line = lines.Current;
                     if (line.IsWhiteSpace())
                         continue;
 
@@ -39,7 +38,7 @@ namespace FerryKit.Core
                     reader = new(line);
                     data.Parse(ref reader);
                     if (reader.HasRemaining)
-                        throw new FormatException("unexpected trailing column.");
+                        ThrowTrailingColumn();
 
                     result.Add(data);
                 }
@@ -58,19 +57,15 @@ namespace FerryKit.Core
             if (string.IsNullOrWhiteSpace(text))
                 return new();
 
-            var splitter = new LineSplitter<P>(text, policy);
-            var reader = new LineReader<P>(default, policy);
             var result = new List<T>(GetInitialCapacity(text, reserveLine, policy.EscapeMode));
-            if (skipFirstLine)
-            {
-                splitter.MoveNext();
-            }
-            var line = splitter.Current;
+            var lines = CreateLineSplitter(text, policy, skipFirstLine);
+            var reader = new LineReader<P>(default, policy);
+            ReadOnlySpan<char> line = default;
             try
             {
-                while (splitter.MoveNext())
+                while (lines.MoveNext())
                 {
-                    line = splitter.Current;
+                    line = lines.Current;
                     if (line.IsWhiteSpace())
                         continue;
 
@@ -78,7 +73,7 @@ namespace FerryKit.Core
                     reader = new(line, policy);
                     data.Parse(ref reader);
                     if (reader.HasRemaining)
-                        throw new FormatException("unexpected trailing column.");
+                        ThrowTrailingColumn();
 
                     result.Add(data);
                 }
@@ -97,33 +92,6 @@ namespace FerryKit.Core
             return text.TryParse(result, out reason, reserveLine, skipFirstLine);
         }
 
-        public static bool TryParse<T>(this string text, List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false, bool revertOnFailure = false)
-            where T : ITryParsable, new()
-        {
-            if (!text.TryPrepare(result, reserveLine, revertOnFailure, ParsePolicyDefaults.EscapeMode, out int originalCount, out reason))
-                return false;
-
-            var splitter = new LineSplitter<DefaultPolicy>(text, default);
-            if (skipFirstLine)
-            {
-                splitter.MoveNext();
-            }
-            if (revertOnFailure)
-            {
-                bool success = false;
-                try
-                {
-                    success = splitter.TryParseLines(result, out reason);
-                }
-                finally
-                {
-                    result.CompleteTryParse(originalCount, success);
-                }
-                return success;
-            }
-            return splitter.TryParseLines(result, out reason);
-        }
-
         public static bool TryParse<T, P>(this string text, P policy, out List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false)
             where T : ITryParsable<P>, new()
             where P : struct, IParsePolicy
@@ -132,39 +100,61 @@ namespace FerryKit.Core
             return text.TryParse(policy, result, out reason, reserveLine, skipFirstLine);
         }
 
+        /// <summary>
+        /// Parses rows into <paramref name="result"/>. Existing rows are cleared first unless <paramref name="revertOnFailure"/> is set,
+        /// in which case they are replaced on success and kept unchanged on failure.
+        /// </summary>
+        public static bool TryParse<T>(this string text, List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false, bool revertOnFailure = false)
+            where T : ITryParsable, new()
+        {
+            if (!text.TryPrepareResult(result, reserveLine, revertOnFailure, ParsePolicyDefaults.EscapeMode, out int originalCount, out reason))
+                return false;
+
+            var lines = CreateLineSplitter<DefaultPolicy>(text, default, skipFirstLine);
+            if (!revertOnFailure)
+                return lines.TryParseLines(result, out reason);
+
+            bool success = false;
+            try
+            {
+                success = lines.TryParseLines(result, out reason);
+            }
+            finally
+            {
+                result.CompleteRevertibleParse(originalCount, success);
+            }
+            return success;
+        }
+
+        /// <inheritdoc cref="TryParse{T}(string, List{T}, out string, int, bool, bool)"/>
         public static bool TryParse<T, P>(this string text, P policy, List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false, bool revertOnFailure = false)
             where T : ITryParsable<P>, new()
             where P : struct, IParsePolicy
         {
-            if (!text.TryPrepare(result, reserveLine, revertOnFailure, policy.EscapeMode, out int originalCount, out reason))
+            if (!text.TryPrepareResult(result, reserveLine, revertOnFailure, policy.EscapeMode, out int originalCount, out reason))
                 return false;
 
-            var splitter = new LineSplitter<P>(text, policy);
-            if (skipFirstLine)
+            var lines = CreateLineSplitter(text, policy, skipFirstLine);
+            if (!revertOnFailure)
+                return lines.TryParseLines(policy, result, out reason);
+
+            bool success = false;
+            try
             {
-                splitter.MoveNext();
+                success = lines.TryParseLines(policy, result, out reason);
             }
-            if (revertOnFailure)
+            finally
             {
-                bool success = false;
-                try
-                {
-                    success = splitter.TryParseLines(policy, result, out reason);
-                }
-                finally
-                {
-                    result.CompleteTryParse(originalCount, success);
-                }
-                return success;
+                result.CompleteRevertibleParse(originalCount, success);
             }
-            return splitter.TryParseLines(policy, result, out reason);
+            return success;
         }
 
-        private static bool TryParseLines<T>(this ref LineSplitter<DefaultPolicy> lineSplitter, List<T> result, out string reason)
+        private static bool TryParseLines<T>(this ref LineSplitter<DefaultPolicy> lines, List<T> result, out string reason)
             where T : ITryParsable, new()
         {
             var reader = new LineReader(default);
-            foreach (var line in lineSplitter)
+            foreach (var line in lines)
             {
                 if (line.IsWhiteSpace())
                     continue;
@@ -183,12 +173,12 @@ namespace FerryKit.Core
             return true;
         }
 
-        private static bool TryParseLines<T, P>(this ref LineSplitter<P> lineSplitter, P policy, List<T> result, out string reason)
+        private static bool TryParseLines<T, P>(this ref LineSplitter<P> lines, P policy, List<T> result, out string reason)
             where T : ITryParsable<P>, new()
             where P : struct, IParsePolicy
         {
             var reader = new LineReader<P>(default, policy);
-            foreach (var line in lineSplitter)
+            foreach (var line in lines)
             {
                 if (line.IsWhiteSpace())
                     continue;
@@ -207,7 +197,18 @@ namespace FerryKit.Core
             return true;
         }
 
-        private static bool TryPrepare<T>(this string text, List<T> result, int reserveLine, bool revertOnFailure, QuoteEscapeMode escapeMode, out int originalCount, out string reason)
+        [MethodImpl(Opt.Inline)]
+        private static LineSplitter<P> CreateLineSplitter<P>(string text, P policy, bool skipFirstLine) where P : struct, IParsePolicy
+        {
+            var lines = new LineSplitter<P>(text, policy);
+            if (skipFirstLine)
+            {
+                lines.MoveNext();
+            }
+            return lines;
+        }
+
+        private static bool TryPrepareResult<T>(this string text, List<T> result, int reserveLine, bool revertOnFailure, QuoteEscapeMode escapeMode, out int originalCount, out string reason)
         {
             if (result == null)
                 throw new ArgumentNullException(nameof(result));
@@ -236,7 +237,10 @@ namespace FerryKit.Core
             return true;
         }
 
-        private static void CompleteTryParse<T>(this List<T> result, int originalCount, bool success)
+        /// <summary>
+        /// Keeps only the newly parsed rows on success, or only the original rows on failure.
+        /// </summary>
+        private static void CompleteRevertibleParse<T>(this List<T> result, int originalCount, bool success)
         {
             if (success)
             {
@@ -262,6 +266,9 @@ namespace FerryKit.Core
             return reserveLine > 0 ? reserveLine : EstimateInitialCapacity(text, escapeMode);
         }
 
+        /// <summary>
+        /// Extrapolates the row count from the line breaks in a bounded prefix of <paramref name="text"/>.
+        /// </summary>
         private static int EstimateInitialCapacity(string text, QuoteEscapeMode escapeMode)
         {
             int sampleLength = text.Length < _capacitySampleLength ? text.Length : _capacitySampleLength;
@@ -295,5 +302,8 @@ namespace FerryKit.Core
 
         private static FormatException CreateFormatException(ReadOnlySpan<char> line, ReadOnlySpan<char> cell, Exception exception)
             => new($"{CreateFailureReason(line, cell)}, reason: {exception.Message}", exception);
+
+        [MethodImpl(Opt.NoInline)]
+        private static void ThrowTrailingColumn() => throw new FormatException("unexpected trailing column.");
     }
 }

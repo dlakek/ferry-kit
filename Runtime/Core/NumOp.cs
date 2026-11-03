@@ -81,12 +81,12 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public bool GTE(uint a, uint b) => a >= b;
         [MethodImpl(Opt.Inline)] public bool LTE(uint a, uint b) => a <= b;
 
-        [MethodImpl(Opt.Inline)] public int ToInt(uint a) => a > int.MaxValue ? Throw(a) : (int)a;
-        [MethodImpl(Opt.Inline)] public uint FromInt(int a) => a < 0 ? Throw(a) : (uint)a;
+        [MethodImpl(Opt.Inline)] public int ToInt(uint a) => a > int.MaxValue ? ThrowOutOfRange(a) : (int)a;
+        [MethodImpl(Opt.Inline)] public uint FromInt(int a) => a < 0 ? ThrowOutOfRange(a) : (uint)a;
 
         // Keep exceptional paths separate from the inlineable conversion methods.
-        [MethodImpl(Opt.NoInline)] private static int Throw(uint a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
-        [MethodImpl(Opt.NoInline)] private static uint Throw(int a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
+        [MethodImpl(Opt.NoInline)] private static int ThrowOutOfRange(uint a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
+        [MethodImpl(Opt.NoInline)] private static uint ThrowOutOfRange(int a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
     }
 
     public readonly struct LongOp : INumOp<long>
@@ -111,10 +111,10 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public bool GTE(long a, long b) => a >= b;
         [MethodImpl(Opt.Inline)] public bool LTE(long a, long b) => a <= b;
 
-        [MethodImpl(Opt.Inline)] public int ToInt(long a) => a < int.MinValue || a > int.MaxValue ? Throw(a) : (int)a;
+        [MethodImpl(Opt.Inline)] public int ToInt(long a) => a < int.MinValue || a > int.MaxValue ? ThrowOutOfRange(a) : (int)a;
         [MethodImpl(Opt.Inline)] public long FromInt(int a) => a;
 
-        [MethodImpl(Opt.NoInline)] private static int Throw(long a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
+        [MethodImpl(Opt.NoInline)] private static int ThrowOutOfRange(long a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
     }
 
     public readonly struct ULongOp : INumOp<ulong>
@@ -139,10 +139,10 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public bool GTE(ulong a, ulong b) => a >= b;
         [MethodImpl(Opt.Inline)] public bool LTE(ulong a, ulong b) => a <= b;
 
-        [MethodImpl(Opt.Inline)] public int ToInt(ulong a) => a > int.MaxValue ? Throw(a) : (int)a;
-        [MethodImpl(Opt.Inline)] public ulong FromInt(int a) => a < 0 ? Throw(a) : (ulong)a;
+        [MethodImpl(Opt.Inline)] public int ToInt(ulong a) => a > int.MaxValue ? ThrowOutOfRange(a) : (int)a;
+        [MethodImpl(Opt.Inline)] public ulong FromInt(int a) => a < 0 ? ThrowOutOfRange(a) : (ulong)a;
 
-        [MethodImpl(Opt.NoInline)] private static int Throw(ulong a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
-        [MethodImpl(Opt.NoInline)] private static ulong Throw(int a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
+        [MethodImpl(Opt.NoInline)] private static int ThrowOutOfRange(ulong a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
+        [MethodImpl(Opt.NoInline)] private static ulong ThrowOutOfRange(int a) => throw new ArgumentOutOfRangeException(nameof(a), $"arg {a} is out of bounds.");
     }
 }

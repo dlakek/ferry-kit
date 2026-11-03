@@ -49,6 +49,16 @@ if (reader.TryReadNext(out cell))
 List<CustomValue> requiredValues = cell.ToListWith<CustomValue, CustomValueParser>(parser);
 ```
 
+Custom parsers can tokenize a cell with `SplitUnquoted`, which applies the same quote handling as the built-in collections. A trailing separator does not produce an empty final token, and `Count()` does not advance the splitter:
+
+```csharp
+var tokens = cell.SplitUnquoted(policy.ArrSep, policy.EscapeMode);
+var values = new CustomValue[tokens.Count()];
+int index = 0;
+foreach (var token in tokens)
+    values[index++] = parser.Parse(token, policy);
+```
+
 ## Fixed arrays
 
 Built-in unmanaged values retain the simple API:
@@ -81,7 +91,7 @@ foreach (var row in table)
 
 `CircularIdPool<T, TOp>` and `RecyclableIdPool<T, TOp>` include both `startId` and `maxId`, including single-ID ranges. Zero-based unsigned ranges are supported. Circular pools wrap without tracking live IDs; recyclable pools reject exhaustion until an ID is released.
 
-`BitArrayIdPool<T, TOp>` tracks a fixed contiguous range, rejects invalid or duplicate releases, and detects exhaustion in constant time. Finding a free ID still takes up to `capacity` bit checks.
+`BitArrayIdPool<T, TOp>` tracks a fixed contiguous range, rejects invalid or duplicate releases, and detects exhaustion in constant time. Finding a free ID checks 64 IDs per step and skips fully used words, so a search takes roughly `capacity / 64` word checks instead of `capacity` bit checks.
 
 ## Validation
 

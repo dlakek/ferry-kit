@@ -1,41 +1,48 @@
 using System;
 using System.Buffers;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 
 namespace FerryKit.Core
 {
+    /// <summary>
+    /// Selects how a quoted section escapes characters.
+    /// </summary>
     public enum QuoteEscapeMode : byte
     {
+        /// <summary>Every quote toggles the quoted state.</summary>
         None,
+        /// <summary>A doubled quote inside a quoted section is an escaped quote, as in CSV.</summary>
         Csv,
+        /// <summary>A backslash inside a quoted section escapes the next character.</summary>
         Backslash,
     }
 
+    // Quote-aware scanning: separator search, splitting, counting, and CSV unescaping.
     public static partial class ParseHelper
     {
         private const int _stackallocUnescapeLimit = 512;
 
+        // Vector-accelerated runtimes such as CoreCLR search long cells faster with IndexOfAny, while Mono and IL2CPP
+        // scan cells of any length faster with the scalar loop. Short cells favor the scalar loop on every runtime.
+        private static readonly int _scalarCountMaxLength = Vector.IsHardwareAccelerated ? 64 : int.MaxValue;
+
         [MethodImpl(Opt.Inline)]
-        public static bool TryGetUnescapeCsvQuotes<T>(this ReadOnlySpan<char> cell, out T result)
-        {
-            if (typeof(T) == typeof(string))
-            {
-                var value = cell.UnescapeCsvQuotes();
-                result = Unsafe.As<string, T>(ref value);
-                return true;
-            }
-            result = default;
-            return false;
-        }
+        public static UnquotedSplitter SplitUnquoted(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode = QuoteEscapeMode.None)
+            => new(span, separator, escapeMode);
 
         [MethodImpl(Opt.Inline)]
         public static int IndexOfUnquoted(this ReadOnlySpan<char> span, char value, QuoteEscapeMode escapeMode = QuoteEscapeMode.None) => escapeMode switch
         {
             QuoteEscapeMode.Csv => span.IndexOfUnquotedCsv(value),
-            QuoteEscapeMode.Backslash => span.IndexOfUnquotedWithEscape(value),
+            QuoteEscapeMode.Backslash => span.IndexOfUnquotedBackslash(value),
             _ => span.IndexOfUnquotedNoEscape(value),
         };
 
+        /// <summary>
+        /// Finds the first unquoted <paramref name="value"/> at or after <paramref name="startIndex"/>.
+        /// The quote state is still tracked from the beginning of <paramref name="span"/>.
+        /// </summary>
         [MethodImpl(Opt.Inline)]
         public static int IndexOfUnquoted(this ReadOnlySpan<char> span, char value, int startIndex, QuoteEscapeMode escapeMode = QuoteEscapeMode.None)
         {
@@ -57,6 +64,88 @@ namespace FerryKit.Core
             }
         }
 
+        /// <summary>
+        /// Counts the elements of a separated cell. Unlike <see cref="UnquotedSplitter.Count"/>, an empty cell counts as one element.
+        /// </summary>
+        [MethodImpl(Opt.Inline)]
+        public static int CountElements(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
+            => span.IsEmpty ? 1 : span.CountUnquotedTokens(separator, escapeMode);
+
+        [MethodImpl(Opt.Inline)]
+        public static bool TryGetUnescapeCsvQuotes<T>(this ReadOnlySpan<char> cell, out T result)
+        {
+            if (typeof(T) == typeof(string))
+            {
+                var value = cell.UnescapeCsvQuotes();
+                result = Unsafe.As<string, T>(ref value);
+                return true;
+            }
+            result = default;
+            return false;
+        }
+
+        /// <summary>
+        /// Counts the tokens <see cref="UnquotedSplitter"/> would produce in one scalar pass.
+        /// Tracking the quote state inline avoids a search call per token, which dominates short collection cells,
+        /// and the pointer loop avoids per-character bounds checks on Mono and IL2CPP.
+        /// </summary>
+        internal static unsafe int CountUnquotedTokens(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
+        {
+            // Quote and backslash separators keep the search-based rules used by IndexOfUnquoted.
+            if (separator is '"' or '\\' || span.Length > _scalarCountMaxLength)
+                return span.CountUnquotedTokensBySearch(separator, escapeMode);
+
+            if (span.IsEmpty)
+                return 0;
+
+            // Toggling on every quote also covers CSV doubled quotes, which leave the state unchanged.
+            bool skipEscapedChar = escapeMode == QuoteEscapeMode.Backslash;
+            bool inQuotes = false;
+            int separatorCount = 0;
+            fixed (char* start = span)
+            {
+                char* end = start + span.Length;
+                char* lastSeparator = null;
+                for (char* current = start; current < end; ++current)
+                {
+                    char value = *current;
+                    if (value == '"')
+                    {
+                        inQuotes = !inQuotes;
+                    }
+                    else if (!inQuotes)
+                    {
+                        if (value == separator)
+                        {
+                            ++separatorCount;
+                            lastSeparator = current;
+                        }
+                    }
+                    else if (skipEscapedChar && value == '\\')
+                    {
+                        ++current;
+                    }
+                }
+                // A trailing separator does not start another token.
+                return lastSeparator == end - 1 ? separatorCount : separatorCount + 1;
+            }
+        }
+
+        private static int CountUnquotedTokensBySearch(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
+        {
+            int count = 0;
+            while (!span.IsEmpty)
+            {
+                ++count;
+                int index = span.IndexOfUnquoted(separator, escapeMode);
+                if (index == -1)
+                    break;
+
+                span = span[(index + 1)..];
+            }
+            return count;
+        }
+
         private static int IndexOfUnquotedCsv(this ReadOnlySpan<char> span, char value)
         {
             int offset = 0;
@@ -71,6 +160,7 @@ namespace FerryKit.Core
                 if (span[offset++] == value)
                     return offset - 1;
 
+                // Inside quotes: a doubled quote stays quoted, any other closing quote resumes the outer search.
                 while (offset < length)
                 {
                     index = span[offset..].IndexOf('"');
@@ -94,9 +184,9 @@ namespace FerryKit.Core
             return -1;
         }
 
-        private static int IndexOfUnquotedWithEscape(this ReadOnlySpan<char> span, char value)
+        private static int IndexOfUnquotedBackslash(this ReadOnlySpan<char> span, char value)
         {
-            var inQuotes = false;
+            bool inQuotes = false;
             int offset = 0;
             int length = span.Length;
             while (true)
@@ -106,7 +196,7 @@ namespace FerryKit.Core
                 if (index == -1)
                     return -1;
 
-                var character = slice[index];
+                char character = slice[index];
                 if (character == '\\')
                 {
                     offset += index + 2;
@@ -125,7 +215,7 @@ namespace FerryKit.Core
 
         private static int IndexOfUnquotedNoEscape(this ReadOnlySpan<char> span, char value)
         {
-            var inQuotes = false;
+            bool inQuotes = false;
             int offset = 0;
             while (true)
             {
@@ -144,21 +234,7 @@ namespace FerryKit.Core
 
         private static string UnescapeCsvQuotes(this ReadOnlySpan<char> span)
         {
-            int escapedQuoteCount = 0;
-            int offset = 0;
-            while (offset + 1 < span.Length)
-            {
-                int index = span[offset..].IndexOf('"');
-                if (index == -1)
-                    break;
-
-                offset += index + 1;
-                if (offset < span.Length && span[offset] == '"')
-                {
-                    ++escapedQuoteCount;
-                    ++offset;
-                }
-            }
+            int escapedQuoteCount = span.CountEscapedCsvQuotes();
             if (escapedQuoteCount == 0)
                 return span.ToString();
 
@@ -180,6 +256,27 @@ namespace FerryKit.Core
             {
                 ArrayPool<char>.Shared.Return(rented);
             }
+        }
+
+        [MethodImpl(Opt.Inline)]
+        private static int CountEscapedCsvQuotes(this ReadOnlySpan<char> span)
+        {
+            int count = 0;
+            int offset = 0;
+            while (offset + 1 < span.Length)
+            {
+                int index = span[offset..].IndexOf('"');
+                if (index == -1)
+                    break;
+
+                offset += index + 1;
+                if (offset < span.Length && span[offset] == '"')
+                {
+                    ++count;
+                    ++offset;
+                }
+            }
+            return count;
         }
 
         [MethodImpl(Opt.Inline)]

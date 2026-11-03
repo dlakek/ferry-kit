@@ -90,9 +90,32 @@ namespace FerryKit.Core.Tests.Functional
         }
 
         [Test]
-        public void BitArrayPool_MatchesCircularReferenceAcrossMixedOperations()
+        public void BitArrayPool_FindsEveryReleasedBitPositionAcrossWordsAndWraps()
         {
-            const int capacity = 17;
+            const int capacity = 192;
+            var pool = new BitArrayIdPool<int, IntOp>(0, capacity);
+            for (int i = 0; i < capacity; ++i)
+                pool.NextId();
+            for (int id = 0; id < capacity; ++id)
+            {
+                pool.ReleaseId(id);
+                Assert.That(pool.NextId(), Is.EqualTo(id));
+            }
+            for (int id = capacity - 1; id >= 0; --id)
+            {
+                pool.ReleaseId(id);
+                Assert.That(pool.NextId(), Is.EqualTo(id));
+            }
+            Assert.Throws<InvalidOperationException>(() => pool.NextId());
+        }
+
+        [TestCase(1)]
+        [TestCase(17)]
+        [TestCase(64)]
+        [TestCase(65)]
+        [TestCase(130)]
+        public void BitArrayPool_MatchesCircularReferenceAcrossMixedOperations(int capacity)
+        {
             var pool = new BitArrayIdPool<int, IntOp>(0, capacity);
             var used = new bool[capacity];
             var random = new Random(42);

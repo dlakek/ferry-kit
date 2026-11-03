@@ -4,16 +4,18 @@ using System.Runtime.CompilerServices;
 
 namespace FerryKit.Core
 {
-    // Internal parsing implementations are separated from the public facade for readability.
+    // Internal parsing implementations behind the public facade.
+    // Every collection has a throwing variant and a Try variant that returns false and a null result instead.
     public static partial class ParseHelper
     {
+        // Scalars.
         [MethodImpl(Opt.Inline)]
         private static T ToImpl<T, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy
         {
             if (span.TryToImpl(policy, out T result))
                 return result;
 
-            return ThrowException<T>(span);
+            return ThrowConversionFailed<T>(span);
         }
 
         [MethodImpl(Opt.Inline)]
@@ -40,8 +42,7 @@ namespace FerryKit.Core
             if (typeof(T) == typeof(DateTime)) return TryCast(span.TryToDateTime(out var vDateTime), vDateTime, out result);
             if (typeof(T).IsEnum) return span.TryToEnumImpl(policy, out result);
 
-            result = default;
-            return false;
+            return Fail(out result);
         }
 
         [MethodImpl(Opt.Inline)]
@@ -50,13 +51,14 @@ namespace FerryKit.Core
             where TParser : struct, IParser<T, P>
             => parser.TryParse(span, policy, out result);
 
+        // Enum flags joined with '|'.
         [MethodImpl(Opt.Inline)]
         private static T ToEnumImpl<T, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy
         {
             if (span.TryToEnumImpl(policy, out T result))
                 return result;
 
-            return ThrowException<T>(span);
+            return ThrowConversionFailed<T>(span);
         }
 
         private static bool TryToEnumImpl<T, P>(this ReadOnlySpan<char> span, P policy, out T result) where P : struct, IParsePolicy
@@ -65,6 +67,7 @@ namespace FerryKit.Core
             if (span.IsWhiteSpace())
                 return false;
 
+            // A manual loop keeps this short-token hot path cheaper than an enumerator on Mono.
             var escapeMode = policy.EscapeMode;
             bool ignoreCase = policy.IgnoreCase;
             while (!span.IsEmpty)
@@ -72,7 +75,7 @@ namespace FerryKit.Core
                 int index = span.IndexOfUnquoted('|', escapeMode);
                 var token = index == -1 ? span : span[..index];
                 if (!token.TryParseUnchecked(out T parsed, ignoreCase))
-                    return false;
+                    return Fail(out result);
 
                 EnumHelper.AccumulateFlagUnchecked(ref result, parsed);
                 if (index == -1)
@@ -83,6 +86,7 @@ namespace FerryKit.Core
             return true;
         }
 
+        // Collections.
         private static T[] ToArrayImpl<T, P, TParser>(this ReadOnlySpan<char> span, P policy, TParser parser)
             where P : struct, IParsePolicy
             where TParser : struct, IParser<T, P>
@@ -90,18 +94,12 @@ namespace FerryKit.Core
             if (span.IsWhiteSpace())
                 return Array.Empty<T>();
 
-            char separator = policy.ArrSep;
-            var escapeMode = policy.EscapeMode;
-            var result = new T[span.CountElements(separator, escapeMode)];
+            var tokens = span.SplitUnquoted(policy.ArrSep, policy.EscapeMode);
+            var result = new T[tokens.Count()];
             int written = 0;
-            while (!span.IsEmpty)
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                result[written++] = parser.Parse(index == -1 ? span : span[..index], policy);
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
+                result[written++] = parser.Parse(token, policy);
             }
             return result;
         }
@@ -115,23 +113,13 @@ namespace FerryKit.Core
                 result = Array.Empty<T>();
                 return true;
             }
-            char separator = policy.ArrSep;
-            var escapeMode = policy.EscapeMode;
-            var candidate = new T[span.CountElements(separator, escapeMode)];
+            var tokens = span.SplitUnquoted(policy.ArrSep, policy.EscapeMode);
+            var candidate = new T[tokens.Count()];
             int written = 0;
-            while (!span.IsEmpty)
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                if (!parser.TryParse(index == -1 ? span : span[..index], policy, out var value))
-                {
-                    result = null;
-                    return false;
-                }
-                candidate[written++] = value;
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
+                if (!parser.TryParse(token, policy, out candidate[written++]))
+                    return Fail(out result);
             }
             result = candidate;
             return true;
@@ -144,17 +132,11 @@ namespace FerryKit.Core
             if (span.IsWhiteSpace())
                 return new();
 
-            char separator = policy.ArrSep;
-            var escapeMode = policy.EscapeMode;
-            var result = new List<T>(span.CountElements(separator, escapeMode));
-            while (!span.IsEmpty)
+            var tokens = span.SplitUnquoted(policy.ArrSep, policy.EscapeMode);
+            var result = new List<T>(tokens.Count());
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                result.Add(parser.Parse(index == -1 ? span : span[..index], policy));
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
+                result.Add(parser.Parse(token, policy));
             }
             return result;
         }
@@ -168,22 +150,14 @@ namespace FerryKit.Core
                 result = new();
                 return true;
             }
-            char separator = policy.ArrSep;
-            var escapeMode = policy.EscapeMode;
-            var candidate = new List<T>(span.CountElements(separator, escapeMode));
-            while (!span.IsEmpty)
+            var tokens = span.SplitUnquoted(policy.ArrSep, policy.EscapeMode);
+            var candidate = new List<T>(tokens.Count());
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                if (!parser.TryParse(index == -1 ? span : span[..index], policy, out var value))
-                {
-                    result = null;
-                    return false;
-                }
-                candidate.Add(value);
-                if (index == -1)
-                    break;
+                if (!parser.TryParse(token, policy, out var value))
+                    return Fail(out result);
 
-                span = span[(index + 1)..];
+                candidate.Add(value);
             }
             result = candidate;
             return true;
@@ -196,20 +170,12 @@ namespace FerryKit.Core
             if (span.IsWhiteSpace())
                 return new();
 
-            char separator = policy.SetSep;
-            var escapeMode = policy.EscapeMode;
-            var result = new HashSet<T>(span.CountElements(separator, escapeMode));
-            while (!span.IsEmpty)
+            var tokens = span.SplitUnquoted(policy.SetSep, policy.EscapeMode);
+            var result = new HashSet<T>(tokens.Count());
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                var token = index == -1 ? span : span[..index];
                 if (!result.Add(parser.Parse(token, policy)))
                     ThrowDuplicateItem(token);
-
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
             }
             return result;
         }
@@ -223,22 +189,12 @@ namespace FerryKit.Core
                 result = new();
                 return true;
             }
-            char separator = policy.SetSep;
-            var escapeMode = policy.EscapeMode;
-            var candidate = new HashSet<T>(span.CountElements(separator, escapeMode));
-            while (!span.IsEmpty)
+            var tokens = span.SplitUnquoted(policy.SetSep, policy.EscapeMode);
+            var candidate = new HashSet<T>(tokens.Count());
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                var token = index == -1 ? span : span[..index];
                 if (!parser.TryParse(token, policy, out var value) || !candidate.Add(value))
-                {
-                    result = null;
-                    return false;
-                }
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
+                    return Fail(out result);
             }
             result = candidate;
             return true;
@@ -252,19 +208,12 @@ namespace FerryKit.Core
             if (span.IsWhiteSpace())
                 return new();
 
-            char separator = policy.DictSep;
-            var escapeMode = policy.EscapeMode;
-            var result = new Dictionary<K, V>(span.CountElements(separator, escapeMode));
-            while (!span.IsEmpty)
+            var tokens = span.SplitUnquoted(policy.DictSep, policy.EscapeMode);
+            var result = new Dictionary<K, V>(tokens.Count());
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                var token = index == -1 ? span : span[..index];
-                var pair = token.ToPairImpl<K, V, P, TKParser, TVParser>(policy, keyParser, valueParser);
-                result.Add(pair.Item1, pair.Item2);
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
+                var (key, value) = token.ToPairImpl<K, V, P, TKParser, TVParser>(policy, keyParser, valueParser);
+                result.Add(key, value);
             }
             return result;
         }
@@ -279,22 +228,13 @@ namespace FerryKit.Core
                 result = new();
                 return true;
             }
-            char separator = policy.DictSep;
-            var escapeMode = policy.EscapeMode;
-            var candidate = new Dictionary<K, V>(span.CountElements(separator, escapeMode));
-            while (!span.IsEmpty)
+            var tokens = span.SplitUnquoted(policy.DictSep, policy.EscapeMode);
+            var candidate = new Dictionary<K, V>(tokens.Count());
+            foreach (var token in tokens)
             {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                var token = index == -1 ? span : span[..index];
-                if (!token.TryToPairImpl<K, V, P, TKParser, TVParser>(policy, keyParser, valueParser, out var pair) || !candidate.TryAdd(pair.Item1, pair.Item2))
-                {
-                    result = null;
-                    return false;
-                }
-                if (index == -1)
-                    break;
-
-                span = span[(index + 1)..];
+                if (!token.TryToPairImpl<K, V, P, TKParser, TVParser>(policy, keyParser, valueParser, out var pair)
+                    || !candidate.TryAdd(pair.Item1, pair.Item2))
+                    return Fail(out result);
             }
             result = candidate;
             return true;
@@ -318,20 +258,28 @@ namespace FerryKit.Core
             where TVParser : struct, IParser<V, P>
         {
             int index = span.IndexOfUnquoted(policy.PairSep, policy.EscapeMode);
-            if (index != -1 && keyParser.TryParse(span[..index], policy, out var key) && valueParser.TryParse(span[(index + 1)..], policy, out var value))
-            {
-                result = (key, value);
-                return true;
-            }
-            result = default;
-            return false;
+            if (index == -1
+                || !keyParser.TryParse(span[..index], policy, out var key)
+                || !valueParser.TryParse(span[(index + 1)..], policy, out var value))
+                return Fail(out result);
+
+            result = (key, value);
+            return true;
         }
 
+        // Shared helpers.
         [MethodImpl(Opt.Inline)]
         private static bool TryCast<TSource, T>(bool success, TSource value, out T result)
         {
             result = success ? Unsafe.As<TSource, T>(ref value) : default;
             return success;
+        }
+
+        [MethodImpl(Opt.Inline)]
+        private static bool Fail<T>(out T result)
+        {
+            result = default;
+            return false;
         }
 
         [MethodImpl(Opt.NoInline)]
@@ -343,26 +291,22 @@ namespace FerryKit.Core
             => throw new FormatException($"invalid pair format. text: {span.ToString()}");
 
         [MethodImpl(Opt.NoInline)]
-        private static T ThrowException<T>(ReadOnlySpan<char> span)
+        private static T ThrowConversionFailed<T>(ReadOnlySpan<char> span)
         {
             var type = typeof(T);
-            if (type == typeof(int)
-                || type == typeof(long)
-                || type == typeof(float)
-                || type == typeof(double)
-                || type == typeof(byte)
-                || type == typeof(sbyte)
-                || type == typeof(short)
-                || type == typeof(ushort)
-                || type == typeof(uint)
-                || type == typeof(ulong)
-                || type == typeof(string)
-                || type == typeof(bool)
-                || type == typeof(DateTime)
-                || type.IsEnum)
+            if (type.IsEnum || IsBuiltinTypeCode(Type.GetTypeCode(type)))
                 throw new FormatException($"'{span.ToString()}' could not be converted to '{type}'.");
 
             throw new NotSupportedException($"no default parse parser for '{type}'.");
         }
+
+        // Mirrors the scalar types dispatched by TryToImpl; enums are checked separately because they report their underlying type code.
+        private static bool IsBuiltinTypeCode(TypeCode typeCode) => typeCode switch
+        {
+            TypeCode.Boolean or TypeCode.SByte or TypeCode.Byte or TypeCode.Int16 or TypeCode.UInt16
+                or TypeCode.Int32 or TypeCode.UInt32 or TypeCode.Int64 or TypeCode.UInt64
+                or TypeCode.Single or TypeCode.Double or TypeCode.DateTime or TypeCode.String => true,
+            _ => false,
+        };
     }
 }

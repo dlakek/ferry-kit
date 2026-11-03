@@ -83,6 +83,17 @@ namespace FerryKit.Core.Tests.Functional
         }
 
         [Test]
+        public void EnumFlagParsing_FailureReturnsDefaultValue()
+        {
+            Assert.That("A|bad".AsSpan().TryToEnum(out Options failed), Is.False);
+            Assert.That(failed, Is.EqualTo(Options.None));
+            Assert.That("A||B".AsSpan().TryTo(out failed), Is.False);
+            Assert.That(failed, Is.EqualTo(Options.None));
+            Assert.That("B|A".AsSpan().TryToEnum(out Options parsed), Is.True);
+            Assert.That(parsed, Is.EqualTo(Options.A | Options.B));
+        }
+
+        [Test]
         public void CustomPolicyLineSplitterAndReader_RespectQuotedSeparatorsAndLineEndings()
         {
             var policy = new CustomPolicy(colSep: '\t', arrSep: '/', ignoreCase: true, escapeMode: QuoteEscapeMode.Csv);

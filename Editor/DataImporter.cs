@@ -7,166 +7,194 @@ using UnityEngine;
 
 namespace FerryKit
 {
+    /// <summary>
+    /// Imports text assets into data tables according to a <see cref="DataImporterSetting"/> asset.
+    /// </summary>
     public class DataImporter : EditorWindow
     {
-        private const string _name = "Data Importer";
-        private const string _defaultSettingPath = "Assets/Datas/Editor/";
-        private const string _defaultSettingName = "DataImporterSetting.asset";
-        private const string _defaultSettingFullName = _defaultSettingPath + _defaultSettingName;
+        private const string _windowTitle = "Data Importer";
+        private const string _defaultSettingDirectory = "Assets/Datas/Editor/";
+        private const string _defaultSettingFileName = "DataImporterSetting.asset";
+        private const string _defaultSettingPath = _defaultSettingDirectory + _defaultSettingFileName;
+        private const float _buttonHeight = 30;
 
         private DataImporterSetting _settingAsset;
-        private SerializedObject _setting;
+        private SerializedObject _serializedSetting;
         private ReorderableList _infoList;
-        private Vector2 _scrollPos;
+        private Vector2 _scrollPosition;
 
-        [MenuItem("FerryKit/" + _name)]
-        public static void ShowWindow() => GetWindow<DataImporter>(_name);
+        [MenuItem("FerryKit/" + _windowTitle)]
+        public static void ShowWindow() => GetWindow<DataImporter>(_windowTitle);
 
         private void OnEnable()
         {
-            LoadSettingAsset();
+            if (_settingAsset == null)
+            {
+                _settingAsset = FindSettingAsset();
+            }
         }
 
         private void OnGUI()
         {
-            GUILayout.Label("📦 " + _name, EditorStyles.boldLabel);
-            if (ReadySettingAsset())
-            {
-                UpdateSetting();
-                DrawInfoList();
-                DrawButtons();
-            }
+            GUILayout.Label("📦 " + _windowTitle, EditorStyles.boldLabel);
+            if (!DrawSettingAssetField())
+                return;
+
+            SyncSerializedSetting();
+            DrawInfoList();
+            DrawImportButtons();
         }
 
-        private void LoadSettingAsset()
-        {
-            if (_settingAsset != null)
-                return;
+        // Setting asset.
 
-            _settingAsset = AssetDatabase.LoadAssetAtPath<DataImporterSetting>(_defaultSettingFullName);
-            if (_settingAsset != null)
-                return;
+        /// <summary>
+        /// Prefers the asset at the default path, then a single asset anywhere in the project.
+        /// Multiple candidates require an explicit selection.
+        /// </summary>
+        private static DataImporterSetting FindSettingAsset()
+        {
+            var setting = AssetDatabase.LoadAssetAtPath<DataImporterSetting>(_defaultSettingPath);
+            if (setting != null)
+                return setting;
 
             var guids = AssetDatabase.FindAssets($"t:{nameof(DataImporterSetting)}");
             if (guids.Length == 1)
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guids[0]);
-                _settingAsset = AssetDatabase.LoadAssetAtPath<DataImporterSetting>(path);
-            }
-            else if (guids.Length > 1)
+                return AssetDatabase.LoadAssetAtPath<DataImporterSetting>(AssetDatabase.GUIDToAssetPath(guids[0]));
+
+            if (guids.Length > 1)
             {
                 Debug.LogWarning("Multiple DataImporterSetting assets were found. Select the Setting Asset explicitly.");
             }
+            return null;
         }
 
-        private bool ReadySettingAsset()
+        /// <summary>
+        /// Creates the setting asset at the default path without overwriting an existing file.
+        /// </summary>
+        private static DataImporterSetting CreateSettingAsset()
+        {
+            var existing = AssetDatabase.LoadAssetAtPath<DataImporterSetting>(_defaultSettingPath);
+            if (existing != null)
+                return existing;
+
+            // Application.dataPath is "<project>/Assets", so its parent resolves the project-relative asset path.
+            string filePath = Path.Combine(Path.GetDirectoryName(Application.dataPath), _defaultSettingPath);
+            if (File.Exists(filePath))
+            {
+                Debug.LogWarning($"An existing file already occupies {_defaultSettingPath}.");
+                return null;
+            }
+            Directory.CreateDirectory(Path.GetDirectoryName(filePath));
+            var setting = CreateInstance<DataImporterSetting>();
+            AssetDatabase.CreateAsset(setting, _defaultSettingPath);
+            AssetDatabase.SaveAssetIfDirty(setting);
+            AssetDatabase.Refresh();
+            Debug.Log($"📄 Setting Asset created: {_defaultSettingPath}");
+            return setting;
+        }
+
+        /// <summary>
+        /// Draws the setting asset field, offering to create one when none is selected.
+        /// Returns whether a setting asset is available.
+        /// </summary>
+        private bool DrawSettingAssetField()
         {
             if (_settingAsset == null)
             {
                 EditorGUILayout.HelpBox("There is no configuration file (.asset).\nYou can create a file by clicking the Create button and manage it with Git.", MessageType.Warning);
-                if (GUILayout.Button("Create Setting Asset", GUILayout.Height(30)))
+                if (GUILayout.Button("Create Setting Asset", GUILayout.Height(_buttonHeight)))
                 {
-                    CreateSettingsAsset();
+                    _settingAsset = CreateSettingAsset();
                 }
             }
             _settingAsset = (DataImporterSetting)EditorGUILayout.ObjectField("Setting Asset", _settingAsset, typeof(DataImporterSetting), false);
             return _settingAsset != null;
         }
 
-        private void CreateSettingsAsset()
-        {
-            _settingAsset = AssetDatabase.LoadAssetAtPath<DataImporterSetting>(_defaultSettingFullName);
-            if (_settingAsset != null)
-                return;
+        // Info list.
 
-            string directoryPath = Path.Combine(Application.dataPath, "Datas", "Editor");
-            if (File.Exists(Path.Combine(directoryPath, _defaultSettingName)))
+        private void SyncSerializedSetting()
+        {
+            if (_serializedSetting == null || _serializedSetting.targetObject != _settingAsset)
             {
-                Debug.LogWarning($"An existing file already occupies {_defaultSettingFullName}.");
-                return;
+                _serializedSetting = new SerializedObject(_settingAsset);
+                _infoList = CreateInfoList(_serializedSetting);
             }
-            Directory.CreateDirectory(directoryPath);
-            _settingAsset = CreateInstance<DataImporterSetting>();
-            AssetDatabase.CreateAsset(_settingAsset, _defaultSettingFullName);
-            AssetDatabase.SaveAssetIfDirty(_settingAsset);
-            AssetDatabase.Refresh();
-            Debug.Log($"📄 Setting Asset created: {_defaultSettingFullName}");
+            _serializedSetting.Update();
         }
 
-        private void UpdateSetting()
+        private static ReorderableList CreateInfoList(SerializedObject setting)
         {
-            if (_setting == null || _setting.targetObject != _settingAsset)
+            var infos = setting.FindProperty(nameof(DataImporterSetting.infoList));
+            return new ReorderableList(setting, infos)
             {
-                _setting = new SerializedObject(_settingAsset);
-                InitializeInfoList();
-            }
-            _setting.Update();
-        }
-
-        private void InitializeInfoList()
-        {
-            var prop = _setting.FindProperty(nameof(DataImporterSetting.infoList));
-            _infoList = new(_setting, prop)
-            {
-                drawHeaderCallback = static rect =>
-                {
-                    EditorGUI.LabelField(rect, "Import Info List");
-                },
-                drawElementCallback = (rect, index, _, _) =>
-                {
-                    rect.y += 2;
-                    var e = prop.GetArrayElementAtIndex(index);
-                    var w = rect.width;
-                    var h = EditorGUIUtility.singleLineHeight;
-                    var s = new Rect(rect.x, rect.y, w * 0.4f, h);
-                    var l = new Rect(rect.x + s.width + 2.5f, rect.y, 15, h);
-                    var d = new Rect(rect.x + s.width + l.width + 5, rect.y, w * 0.6f - l.width - 5, h);
-                    EditorGUI.PropertyField(s, e.FindPropertyRelative(nameof(DataImporterSetting.Info.source)), GUIContent.none);
-                    EditorGUI.LabelField(l, "to");
-                    EditorGUI.PropertyField(d, e.FindPropertyRelative(nameof(DataImporterSetting.Info.dest)), GUIContent.none);
-                },
+                drawHeaderCallback = static rect => EditorGUI.LabelField(rect, "Import Info List"),
+                drawElementCallback = (rect, index, _, _) => DrawInfoElement(rect, infos.GetArrayElementAtIndex(index)),
                 multiSelect = true,
             };
+        }
+
+        /// <summary>
+        /// Draws one entry as "source to dest" on a single line.
+        /// </summary>
+        private static void DrawInfoElement(Rect rect, SerializedProperty info)
+        {
+            const float labelWidth = 15;
+            const float spacing = 2.5f;
+            float y = rect.y + 2;
+            float height = EditorGUIUtility.singleLineHeight;
+            var sourceRect = new Rect(rect.x, y, rect.width * 0.4f, height);
+            var labelRect = new Rect(sourceRect.xMax + spacing, y, labelWidth, height);
+            var destRect = new Rect(labelRect.xMax + spacing, y, rect.width * 0.6f - labelWidth - spacing * 2, height);
+            EditorGUI.PropertyField(sourceRect, info.FindPropertyRelative(nameof(DataImporterSetting.Info.source)), GUIContent.none);
+            EditorGUI.LabelField(labelRect, "to");
+            EditorGUI.PropertyField(destRect, info.FindPropertyRelative(nameof(DataImporterSetting.Info.dest)), GUIContent.none);
         }
 
         private void DrawInfoList()
         {
             EditorGUILayout.Space(5);
-            _scrollPos = EditorGUILayout.BeginScrollView(_scrollPos);
+            _scrollPosition = EditorGUILayout.BeginScrollView(_scrollPosition);
             _infoList.DoLayoutList();
-            _setting.ApplyModifiedProperties();
+            _serializedSetting.ApplyModifiedProperties();
             EditorGUILayout.EndScrollView();
             EditorGUILayout.Space(10);
         }
 
-        private void DrawButtons()
+        private void DrawImportButtons()
         {
             EditorGUILayout.BeginHorizontal();
-            var buttonHeight = GUILayout.Height(30);
-            var indices = _infoList.selectedIndices;
-            GUI.enabled = indices.Count > 0;
-            if (GUILayout.Button($"Import Selects ({indices.Count})", buttonHeight))
+            var height = GUILayout.Height(_buttonHeight);
+            var selected = _infoList.selectedIndices;
+            using (new EditorGUI.DisabledScope(selected.Count == 0))
             {
-                ProcessImport(indices);
+                if (GUILayout.Button($"Import Selects ({selected.Count})", height))
+                {
+                    ImportEntries(selected);
+                }
             }
-            GUI.enabled = true;
-            if (GUILayout.Button("Import All", buttonHeight))
+            if (GUILayout.Button("Import All", height))
             {
-                ProcessImport(null);
+                ImportEntries(null);
             }
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.Space(10);
         }
 
-        private void ProcessImport(ReadOnlyCollection<int> selectedIndices = null)
+        // Import.
+
+        /// <summary>
+        /// Imports the entries at <paramref name="indices"/>, or every entry when it is null, until the user cancels.
+        /// </summary>
+        private void ImportEntries(ReadOnlyCollection<int> indices)
         {
             try
             {
-                int count = selectedIndices?.Count ?? _settingAsset.infoList.Count;
-                for (int i = 0; i < count; ++i)
+                int total = indices?.Count ?? _settingAsset.infoList.Count;
+                for (int step = 0; step < total; ++step)
                 {
-                    int index = selectedIndices != null ? selectedIndices[i] : i;
-                    if (!Import(index, i, count))
+                    int index = indices != null ? indices[step] : step;
+                    if (!ImportEntry(index, step, total))
                         break;
                 }
             }
@@ -176,30 +204,33 @@ namespace FerryKit
             }
         }
 
-        private bool Import(int index, int i, int totalCount)
+        /// <summary>
+        /// Imports one entry and saves only its destination asset. Returns false when the user cancels.
+        /// </summary>
+        private bool ImportEntry(int index, int step, int total)
         {
-            var setting = _settingAsset.infoList[index];
-            if (setting.source == null || setting.dest == null)
+            var info = _settingAsset.infoList[index];
+            if (info.source == null || info.dest == null)
             {
                 Debug.LogWarning($"❌ Failed: source or dest is none. index: {index}");
                 return true;
             }
-            if (EditorUtility.DisplayCancelableProgressBar("Importing Data", $"Processing {setting.source.name} ({i + 1}/{totalCount})...", (float)i / totalCount))
+            if (EditorUtility.DisplayCancelableProgressBar("Importing Data", $"Processing {info.source.name} ({step + 1}/{total})...", (float)step / total))
             {
                 Debug.Log("🚫 Import Cancelled by user.");
                 return false;
             }
             try
             {
-                if (setting.dest.Load(setting.source.text))
+                if (info.dest.Load(info.source.text))
                 {
-                    EditorUtility.SetDirty(setting.dest);
-                    AssetDatabase.SaveAssetIfDirty(setting.dest);
-                    Debug.Log($"✅ Imported: {setting.source.name} to {setting.dest.name}. index: {index}");
+                    EditorUtility.SetDirty(info.dest);
+                    AssetDatabase.SaveAssetIfDirty(info.dest);
+                    Debug.Log($"✅ Imported: {info.source.name} to {info.dest.name}. index: {index}");
                 }
                 else
                 {
-                    Debug.LogError($"❌ Failed: {setting.source.name} to {setting.dest.name}. index: {index}");
+                    Debug.LogError($"❌ Failed: {info.source.name} to {info.dest.name}. index: {index}");
                 }
             }
             catch (Exception e)

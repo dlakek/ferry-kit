@@ -12,6 +12,7 @@ namespace FerryKit.Core
 
         public static ReadOnlySpan<char> HexTable => "0123456789ABCDEF";
 
+        // Rich-text tags.
         [MethodImpl(Opt.Inline)] public static string Bold(this string str) => str.FormatTag('b');
         [MethodImpl(Opt.Inline)] public static string Italic(this string str) => str.FormatTag('i');
         [MethodImpl(Opt.Inline)] public static string Strike(this string str) => str.FormatTag('s');
@@ -23,6 +24,7 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static string Color(this string str, string color) => str.FormatTag("color", color);
         [MethodImpl(Opt.Inline)] public static string Color(this string str, int r, int g, int b) => str.FormatTag(r, g, b);
 
+        // Character and boundary checks.
         [MethodImpl(Opt.Inline)] public static bool IsNumericStart(this char value) => value is >= '0' and <= '9' or '+' or '-';
         [MethodImpl(Opt.Inline)] public static bool IsNumericStart(this string value) => !string.IsNullOrEmpty(value) && value.IsNumericStartSkipEmptyCheck();
         [MethodImpl(Opt.Inline)] public static bool IsNumericStart(this ReadOnlySpan<char> value) => !value.IsEmpty && value.IsNumericStartSkipEmptyCheck();
@@ -33,18 +35,7 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static bool IsInQuotes(this string value) => value?.Length > 1 && value[0] == '"' && value[^1] == '"';
         [MethodImpl(Opt.Inline)] public static bool IsInQuotes(this ReadOnlySpan<char> value) => value.Length > 1 && value[0] == '"' && value[^1] == '"';
 
-        [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimQuotes(this ReadOnlySpan<char> value) => value.IsInQuotes() ? value[1..^1] : value;
-        [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimEndOne(this ReadOnlySpan<char> value, char trimChar) => !value.IsEmpty && value[^1] == trimChar ? value[..^1] : value;
-        [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimStartOne(this ReadOnlySpan<char> value, char trimChar) => !value.IsEmpty && value[0] == trimChar ? value[1..] : value;
-
-        [MethodImpl(Opt.Inline)] internal static bool IsNumericStartSkipEmptyCheck(this string value) => value[0].IsNumericStart();
-        [MethodImpl(Opt.Inline)] internal static bool IsNumericStartSkipEmptyCheck(this ReadOnlySpan<char> value) => value[0].IsNumericStart();
-
-        [MethodImpl(Opt.Inline)] internal static bool HasLeadingOrTrailingWhiteSpaceSkipEmptyCheck(this string value) => char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]);
-        [MethodImpl(Opt.Inline)] internal static bool HasLeadingOrTrailingWhiteSpaceSkipEmptyCheck(this ReadOnlySpan<char> value) => char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]);
-
-        [MethodImpl(Opt.Inline)]
-        public static bool HasWhiteSpace(this string str) => str.AsSpan().HasWhiteSpace();
+        [MethodImpl(Opt.Inline)] public static bool HasWhiteSpace(this string str) => str.AsSpan().HasWhiteSpace();
 
         [MethodImpl(Opt.Inline)]
         public static bool HasWhiteSpace(this ReadOnlySpan<char> span)
@@ -57,6 +48,18 @@ namespace FerryKit.Core
             return false;
         }
 
+        // Unchecked variants for callers that already rejected empty input.
+        [MethodImpl(Opt.Inline)] internal static bool IsNumericStartSkipEmptyCheck(this string value) => value[0].IsNumericStart();
+        [MethodImpl(Opt.Inline)] internal static bool IsNumericStartSkipEmptyCheck(this ReadOnlySpan<char> value) => value[0].IsNumericStart();
+        [MethodImpl(Opt.Inline)] internal static bool HasLeadingOrTrailingWhiteSpaceSkipEmptyCheck(this string value) => char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]);
+        [MethodImpl(Opt.Inline)] internal static bool HasLeadingOrTrailingWhiteSpaceSkipEmptyCheck(this ReadOnlySpan<char> value) => char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1]);
+
+        // Trimming.
+        [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimQuotes(this ReadOnlySpan<char> value) => value.IsInQuotes() ? value[1..^1] : value;
+        [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimEndOne(this ReadOnlySpan<char> value, char trimChar) => !value.IsEmpty && value[^1] == trimChar ? value[..^1] : value;
+        [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimStartOne(this ReadOnlySpan<char> value, char trimChar) => !value.IsEmpty && value[0] == trimChar ? value[1..] : value;
+
+        // Transformations. Span overloads stage short results on the stack and long results in a pooled buffer.
         public static string Truncate(this string str, int len, string suffix = "...")
         {
             if (string.IsNullOrEmpty(str) || str.Length <= len)
@@ -151,6 +154,43 @@ namespace FerryKit.Core
             }
         }
 
+        [MethodImpl(Opt.Inline)]
+        private static Span<char> ApplyTruncate(this Span<char> buffer, ReadOnlySpan<char> span, ReadOnlySpan<char> suffix, int cutLen)
+        {
+            span[..cutLen].CopyTo(buffer);
+            suffix.CopyTo(buffer[cutLen..]);
+            return buffer;
+        }
+
+        /// <summary>
+        /// Lowercases the leading uppercase run, leaving the last capital of an acronym that starts the next word ("URLValue" to "urlValue").
+        /// </summary>
+        [MethodImpl(Opt.Inline)]
+        private static Span<char> ApplyCamelCase(this Span<char> buffer, ReadOnlySpan<char> span)
+        {
+            int len = span.Length;
+            int i = 0;
+            for (; i < len && char.IsUpper(span[i]); ++i)
+            {
+                if (i > 0 && i + 1 < len && char.IsLower(span[i + 1]))
+                    break;
+
+                buffer[i] = char.ToLowerInvariant(span[i]);
+            }
+            span[i..].CopyTo(buffer[i..]);
+            return buffer;
+        }
+
+        [MethodImpl(Opt.Inline)]
+        private static Span<char> ApplyPascalCase(this Span<char> buffer, ReadOnlySpan<char> span)
+        {
+            buffer[0] = char.ToUpperInvariant(span[0]);
+            span[1..].CopyTo(buffer[1..]);
+            return buffer;
+        }
+
+        // Tag formatting: each formatter computes the exact length and writes the tag in one string.Create call.
+        // The opening and closing tag writes stay inline because shared helpers measured slower on Mono.
         private static string FormatTag(this string str, char tag)
         {
             return string.Create(Tag.CharTagLen + str.Length, (str, tag), static (span, state) =>
@@ -238,38 +278,6 @@ namespace FerryKit.Core
                 state.str.AsSpan().CopyTo(span[(Tag.ColorHexPrefixLen + Tag.HexRgb + Tag.Close)..]);
                 Tag.ColorSuffix.AsSpan().CopyTo(span[^Tag.ColorSuffixLen..]);
             });
-        }
-
-        [MethodImpl(Opt.Inline)]
-        private static Span<char> ApplyTruncate(this Span<char> buffer, ReadOnlySpan<char> span, ReadOnlySpan<char> suffix, int cutLen)
-        {
-            span[..cutLen].CopyTo(buffer);
-            suffix.CopyTo(buffer[cutLen..]);
-            return buffer;
-        }
-
-        [MethodImpl(Opt.Inline)]
-        private static Span<char> ApplyCamelCase(this Span<char> buffer, ReadOnlySpan<char> span)
-        {
-            int len = span.Length;
-            int i = 0;
-            for (; i < len && char.IsUpper(span[i]); ++i)
-            {
-                if (i > 0 && i + 1 < len && char.IsLower(span[i + 1]))
-                    break;
-
-                buffer[i] = char.ToLowerInvariant(span[i]);
-            }
-            span[i..].CopyTo(buffer[i..]);
-            return buffer;
-        }
-
-        [MethodImpl(Opt.Inline)]
-        private static Span<char> ApplyPascalCase(this Span<char> buffer, ReadOnlySpan<char> span)
-        {
-            buffer[0] = char.ToUpperInvariant(span[0]);
-            span[1..].CopyTo(buffer[1..]);
-            return buffer;
         }
 
         [MethodImpl(Opt.Inline)]

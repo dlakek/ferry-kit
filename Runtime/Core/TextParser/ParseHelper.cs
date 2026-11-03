@@ -7,9 +7,11 @@ namespace FerryKit.Core
     /// <summary>
     /// A static helper class that facilitates Span-based parsing.
     /// Created for use with LineReader, but implemented for general use.
+    /// Overloads without a policy use <see cref="DefaultPolicy"/>; collection overloads use the built-in <see cref="Parser{T, P}"/>.
     /// </summary>
     public static partial class ParseHelper
     {
+        // Throwing conversions.
         [MethodImpl(Opt.Inline)] public static T To<T>(this ReadOnlySpan<char> span) => span.ToImpl<T, DefaultPolicy>(default);
         [MethodImpl(Opt.Inline)] public static T To<T, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy => span.ToImpl<T, P>(policy);
         [MethodImpl(Opt.Inline)] public static T ToEnum<T>(this ReadOnlySpan<char> span) where T : struct, Enum => span.ToEnumImpl<T, DefaultPolicy>(default);
@@ -24,6 +26,7 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static (K, V) ToPair<K, V>(this ReadOnlySpan<char> span) => span.ToPairImpl<K, V, DefaultPolicy, Parser<K, DefaultPolicy>, Parser<V, DefaultPolicy>>(default, default, default);
         [MethodImpl(Opt.Inline)] public static (K, V) ToPair<K, V, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy => span.ToPairImpl<K, V, P, Parser<K, P>, Parser<V, P>>(policy, default, default);
 
+        // Non-throwing conversions.
         [MethodImpl(Opt.Inline)] public static bool TryTo<T>(this ReadOnlySpan<char> span, out T result) => span.TryToImpl<T, DefaultPolicy>(default, out result);
         [MethodImpl(Opt.Inline)] public static bool TryTo<T, P>(this ReadOnlySpan<char> span, out T result, P policy) where P : struct, IParsePolicy => span.TryToImpl(policy, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToEnum<T>(this ReadOnlySpan<char> span, out T result) where T : struct, Enum => span.TryToEnumImpl<T, DefaultPolicy>(default, out result);
@@ -37,20 +40,5 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static bool TryToDictionary<K, V, P>(this ReadOnlySpan<char> span, out Dictionary<K, V> result, P policy) where P : struct, IParsePolicy => span.TryToDictionaryImpl<K, V, P, Parser<K, P>, Parser<V, P>>(policy, default, default, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToPair<K, V>(this ReadOnlySpan<char> span, out (K, V) result) => span.TryToPairImpl<K, V, DefaultPolicy, Parser<K, DefaultPolicy>, Parser<V, DefaultPolicy>>(default, default, default, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToPair<K, V, P>(this ReadOnlySpan<char> span, out (K, V) result, P policy) where P : struct, IParsePolicy => span.TryToPairImpl<K, V, P, Parser<K, P>, Parser<V, P>>(policy, default, default, out result);
-
-        [MethodImpl(Opt.Inline)]
-        public static int CountElements(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
-        {
-            int count = 1;
-            while (true)
-            {
-                int index = span.IndexOfUnquoted(separator, escapeMode);
-                if (index == -1 || ++index == span.Length)
-                    return count;
-
-                ++count;
-                span = span[index..];
-            }
-        }
     }
 }

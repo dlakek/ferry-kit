@@ -8,7 +8,7 @@ namespace FerryKit
 {
     /// <summary>
     /// Contains shared singleton lifecycle, duplicate destruction, lookup, and application-quit handling.
-    /// Do not inherit directly; instead, inherit from SingletonDynamic<T> or SingletonStatic<T>.
+    /// Do not inherit directly; instead, inherit from <see cref="SingletonDynamic{T}"/> or <see cref="SingletonStatic{T}"/>.
     /// The cached lookup stays on an inlineable hot path while creation and logging remain cold paths.
     /// </summary>
     public abstract class SingletonBase<T> : MonoBehaviour where T : SingletonBase<T>

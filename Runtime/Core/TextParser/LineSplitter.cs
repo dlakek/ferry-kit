@@ -5,6 +5,7 @@ namespace FerryKit.Core
 {
     /// <summary>
     /// Iterates logical lines and ignores newline characters inside quoted fields according to the policy.
+    /// A trailing carriage return is removed from each line.
     /// </summary>
     public ref struct LineSplitter<P> where P : struct, IParsePolicy
     {
@@ -19,8 +20,6 @@ namespace FerryKit.Core
             get => _current;
         }
 
-        [MethodImpl(Opt.Inline)] public readonly LineSplitter<P> GetEnumerator() => this;
-
         [MethodImpl(Opt.Inline)]
         public LineSplitter(ReadOnlySpan<char> text, P policy)
         {
@@ -29,24 +28,26 @@ namespace FerryKit.Core
             _current = default;
         }
 
+        [MethodImpl(Opt.Inline)] public readonly LineSplitter<P> GetEnumerator() => this;
+
         [MethodImpl(Opt.Inline)]
         public bool MoveNext()
         {
             if (_remaining.IsEmpty)
             {
-                _current = ReadOnlySpan<char>.Empty;
+                _current = default;
                 return false;
             }
-            int separatorIndex = _remaining.IndexOfUnquoted('\n', _policy.EscapeMode);
-            if (separatorIndex == -1)
+            int index = _remaining.IndexOfUnquoted('\n', _policy.EscapeMode);
+            if (index == -1)
             {
                 _current = _remaining.TrimEndOne('\r');
-                _remaining = ReadOnlySpan<char>.Empty;
+                _remaining = default;
             }
             else
             {
-                _current = _remaining[..separatorIndex].TrimEndOne('\r');
-                _remaining = _remaining[(separatorIndex + 1)..];
+                _current = _remaining[..index].TrimEndOne('\r');
+                _remaining = _remaining[(index + 1)..];
             }
             return true;
         }

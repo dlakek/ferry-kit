@@ -21,7 +21,7 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static ulong ToULong(this ReadOnlySpan<char> span) => ulong.Parse(span, _intStyles, _format);
         [MethodImpl(Opt.Inline)] public static float ToFloat(this ReadOnlySpan<char> span) => float.Parse(span, _floatStyles, _format);
         [MethodImpl(Opt.Inline)] public static double ToDouble(this ReadOnlySpan<char> span) => double.Parse(span, _floatStyles, _format);
-        [MethodImpl(Opt.Inline)] public static bool ToBool(this ReadOnlySpan<char> span) => span.Trim().TryParseForBit(out var result) ? result : bool.Parse(span);
+        [MethodImpl(Opt.Inline)] public static bool ToBool(this ReadOnlySpan<char> span) => span.Trim().TryParseBit(out var result) ? result : bool.Parse(span);
         [MethodImpl(Opt.Inline)] public static string ToStr(this ReadOnlySpan<char> span) => span.Trim().TrimQuotes().UnescapeCsvQuotes();
         [MethodImpl(Opt.Inline)] public static DateTime ToDateTime(this ReadOnlySpan<char> span) => DateTime.Parse(span, _format);
 
@@ -35,12 +35,12 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static bool TryToULong(this ReadOnlySpan<char> span, out ulong result) => ulong.TryParse(span, _intStyles, _format, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToFloat(this ReadOnlySpan<char> span, out float result) => float.TryParse(span, _floatStyles, _format, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToDouble(this ReadOnlySpan<char> span, out double result) => double.TryParse(span, _floatStyles, _format, out result);
-        [MethodImpl(Opt.Inline)] public static bool TryToBool(this ReadOnlySpan<char> span, out bool result) => span.Trim().TryParseForBit(out result) || bool.TryParse(span, out result);
+        [MethodImpl(Opt.Inline)] public static bool TryToBool(this ReadOnlySpan<char> span, out bool result) => span.Trim().TryParseBit(out result) || bool.TryParse(span, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToStr(this ReadOnlySpan<char> span, out string result) { result = span.ToStr(); return true; }
         [MethodImpl(Opt.Inline)] public static bool TryToDateTime(this ReadOnlySpan<char> span, out DateTime result) => DateTime.TryParse(span, _format, DateTimeStyles.None, out result);
 
         [MethodImpl(Opt.Inline)]
-        private static bool TryParseForBit(this ReadOnlySpan<char> span, out bool result)
+        private static bool TryParseBit(this ReadOnlySpan<char> span, out bool result)
         {
             if (span.Length == 1 && span[0] is '0' or '1')
             {

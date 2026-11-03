@@ -125,56 +125,38 @@ namespace FerryKit
             where P : struct, IParsePolicy
             where TParser : struct, IParser<T, P>
         {
-            uint previousCount = count > capacity ? capacity : count;
             if (value.IsWhiteSpace())
             {
-                ClearRange(ref first, 0, previousCount);
+                MemoryMarshal.CreateSpan(ref first, (int)capacity).Clear();
                 count = 0;
                 return true;
             }
+            // Parse into stack storage so a failure leaves the previous items untouched.
             Span<T> parsed = stackalloc T[(int)capacity];
-            uint parsedCount = 0;
+            int parsedCount = 0;
             var remaining = value;
             char separator = policy.ArrSep;
             var escapeMode = policy.EscapeMode;
+            // A manual loop keeps this short-token hot path cheaper than an enumerator on Mono.
             while (!remaining.IsEmpty)
             {
-                if (parsedCount >= capacity)
+                if (parsedCount == parsed.Length)
                     return false;
 
                 int idx = remaining.IndexOfUnquoted(separator, escapeMode);
-                if (!parser.TryParse(idx == -1 ? remaining : remaining[..idx], policy, out var item))
+                if (!parser.TryParse(idx == -1 ? remaining : remaining[..idx], policy, out parsed[parsedCount]))
                     return false;
 
-                parsed[(int)parsedCount++] = item;
+                ++parsedCount;
                 if (idx == -1)
                     break;
 
                 remaining = remaining[(idx + 1)..];
             }
-            return Complete(ref count, ref first, previousCount, parsed, parsedCount);
-        }
-
-        [MethodImpl(Opt.Inline)]
-        private static bool Complete<T>(ref uint count, ref T first, uint previousCount, ReadOnlySpan<T> parsed, uint parsedCount)
-            where T : unmanaged
-        {
-            for (uint i = 0; i < parsedCount; ++i)
-            {
-                Unsafe.Add(ref first, i) = parsed[(int)i];
-            }
-            ClearRange(ref first, parsedCount, previousCount);
-            count = parsedCount;
+            // The zero-initialized buffer also clears the unused slots when it is committed.
+            parsed.CopyTo(MemoryMarshal.CreateSpan(ref first, parsed.Length));
+            count = (uint)parsedCount;
             return true;
-        }
-
-        [MethodImpl(Opt.Inline)]
-        private static void ClearRange<T>(ref T first, uint start, uint endExclusive) where T : unmanaged
-        {
-            for (uint i = start; i < endExclusive; ++i)
-            {
-                Unsafe.Add(ref first, i) = default;
-            }
         }
     }
 }
