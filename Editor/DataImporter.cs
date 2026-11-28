@@ -34,6 +34,8 @@ namespace FerryKit
             }
         }
 
+        private void OnDisable() => ReleaseSerializedSetting();
+
         private void OnGUI()
         {
             GUILayout.Label("📦 " + _windowTitle, EditorStyles.boldLabel);
@@ -117,10 +119,21 @@ namespace FerryKit
         {
             if (_serializedSetting == null || _serializedSetting.targetObject != _settingAsset)
             {
+                ReleaseSerializedSetting();
                 _serializedSetting = new SerializedObject(_settingAsset);
                 _infoList = CreateInfoList(_serializedSetting);
             }
             _serializedSetting.Update();
+        }
+
+        /// <summary>
+        /// Disposes the native SerializedObject explicitly instead of leaving it to the finalizer.
+        /// </summary>
+        private void ReleaseSerializedSetting()
+        {
+            _serializedSetting?.Dispose();
+            _serializedSetting = null;
+            _infoList = null;
         }
 
         private static ReorderableList CreateInfoList(SerializedObject setting)

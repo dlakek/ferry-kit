@@ -13,9 +13,16 @@ namespace FerryKit.Core
         private const int _defaultInitialCapacity = 4;
         private const int _capacitySampleLength = 4096;
         private const int _maximumEstimatedCapacity = 1024;
+        private const string _trailingColumnMessage = "unexpected trailing column.";
 
         // The default-policy and explicit-policy row loops stay separate on purpose:
         // routing both through a shared adapter measured slower on Mono.
+
+        /// <summary>
+        /// Parses every row and throws a <see cref="FormatException"/> naming the failed line and cell.
+        /// Null or whitespace-only <paramref name="text"/> is an empty table and returns an empty list,
+        /// whereas <c>TryParse</c> reports it as a failure because it has no row to describe.
+        /// </summary>
         public static List<T> Parse<T>(this string text, int reserveLine = 0, bool skipFirstLine = false)
             where T : IParsable, new()
         {
@@ -50,6 +57,7 @@ namespace FerryKit.Core
             return result;
         }
 
+        /// <inheritdoc cref="Parse{T}(string, int, bool)"/>
         public static List<T> Parse<T, P>(this string text, P policy, int reserveLine = 0, bool skipFirstLine = false)
             where T : IParsable<P>, new()
             where P : struct, IParsePolicy
@@ -85,6 +93,10 @@ namespace FerryKit.Core
             return result;
         }
 
+        /// <summary>
+        /// Parses every row into a new list, returning <see langword="false"/> with a <paramref name="reason"/> on the first failure.
+        /// Unlike <c>Parse</c>, null or whitespace-only <paramref name="text"/> fails with a reason instead of returning an empty list.
+        /// </summary>
         public static bool TryParse<T>(this string text, out List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false)
             where T : ITryParsable, new()
         {
@@ -92,6 +104,7 @@ namespace FerryKit.Core
             return text.TryParse(result, out reason, reserveLine, skipFirstLine);
         }
 
+        /// <inheritdoc cref="TryParse{T}(string, out List{T}, out string, int, bool)"/>
         public static bool TryParse<T, P>(this string text, P policy, out List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false)
             where T : ITryParsable<P>, new()
             where P : struct, IParsePolicy
@@ -103,6 +116,7 @@ namespace FerryKit.Core
         /// <summary>
         /// Parses rows into <paramref name="result"/>. Existing rows are cleared first unless <paramref name="revertOnFailure"/> is set,
         /// in which case they are replaced on success and kept unchanged on failure.
+        /// Null or whitespace-only <paramref name="text"/> fails with a reason and leaves <paramref name="result"/> unchanged.
         /// </summary>
         public static bool TryParse<T>(this string text, List<T> result, out string reason, int reserveLine = 0, bool skipFirstLine = false, bool revertOnFailure = false)
             where T : ITryParsable, new()
@@ -161,12 +175,13 @@ namespace FerryKit.Core
 
                 reader = new(line);
                 var data = new T();
-                if (data.TryParse(ref reader) && !reader.HasRemaining)
+                bool parsed = data.TryParse(ref reader);
+                if (parsed && !reader.HasRemaining)
                 {
                     result.Add(data);
                     continue;
                 }
-                reason = CreateFailureReason(line, reader.Current);
+                reason = parsed ? CreateTrailingColumnReason(line, reader.Current) : CreateFailureReason(line, reader.Current);
                 return false;
             }
             reason = null;
@@ -185,12 +200,13 @@ namespace FerryKit.Core
 
                 reader = new(line, policy);
                 var data = new T();
-                if (data.TryParse(ref reader) && !reader.HasRemaining)
+                bool parsed = data.TryParse(ref reader);
+                if (parsed && !reader.HasRemaining)
                 {
                     result.Add(data);
                     continue;
                 }
-                reason = CreateFailureReason(line, reader.Current);
+                reason = parsed ? CreateTrailingColumnReason(line, reader.Current) : CreateFailureReason(line, reader.Current);
                 return false;
             }
             reason = null;
@@ -300,10 +316,14 @@ namespace FerryKit.Core
         private static string CreateFailureReason(ReadOnlySpan<char> line, ReadOnlySpan<char> cell)
             => $"parse failed. line: {line.ToString()}, cell: {cell.ToString()}";
 
+        // Matches the message Parse reports for the same row, where the cell is the last one the row consumed.
+        private static string CreateTrailingColumnReason(ReadOnlySpan<char> line, ReadOnlySpan<char> cell)
+            => $"{CreateFailureReason(line, cell)}, reason: {_trailingColumnMessage}";
+
         private static FormatException CreateFormatException(ReadOnlySpan<char> line, ReadOnlySpan<char> cell, Exception exception)
             => new($"{CreateFailureReason(line, cell)}, reason: {exception.Message}", exception);
 
         [MethodImpl(Opt.NoInline)]
-        private static void ThrowTrailingColumn() => throw new FormatException("unexpected trailing column.");
+        private static void ThrowTrailingColumn() => throw new FormatException(_trailingColumnMessage);
     }
 }

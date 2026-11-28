@@ -37,7 +37,16 @@ reader.TryRead(out List<int> values);
 
 Use `CustomPolicy.Default` when the generic policy type must be `CustomPolicy` without any overrides. Unity's C# 9 compiler zero-initializes `new CustomPolicy()` instead of invoking its optional-parameter constructor.
 
-Nested collections and custom values use a struct Parser. Implement `IParser<T>` for the default path or `IParser<T, P>` for a policy path, read the cell explicitly, and pass it to the Parser or a span collection helper:
+A cell or string value loses its outer quotes only when it is exactly one quoted section, so collection elements can be quoted individually: `1,"a;b";"c;d"` reads its second cell as the list `a;b`, `c;d`, and `"k1"="v1"|"k2"="v2"` reads as a dictionary. String values unescape only quoted text, using the policy's `QuoteEscapeMode`: `Csv` turns `""` into `"`, `Backslash` drops each escaping backslash, and `None` keeps the content. Other text, such as `"a"x"b"`, keeps its quotes. In `Csv` mode a doubled quote outside quotes still reads as one quote, because a quoted cell is handed out without unescaping: `1,"say ""hi"";bye"` reads its second cell as the list `say "hi"`, `bye`. An element made only of doubled quotes, such as `""`, is itself a quoted section and reads as empty. In `Backslash` mode every quote inside a quoted cell is escaped, so collection and pair reads honor escapes anywhere in such a cell: `"x\"y;z"` reads as the list `x"y`, `z`, and `\;` keeps a separator inside an element. `TryReadNext` still returns the quoted content as written, so custom parsers see the escapes.
+
+Enum flags are always joined with `|`, which is also the default set and dictionary separator. To keep combined flags in one set or dictionary element, choose another separator:
+
+```csharp
+var policy = new CustomPolicy(setSep: '/', dictSep: '/');
+var flags = "A|B/C".AsSpan().ToHashSet<MyFlags, CustomPolicy>(policy); // { A | B, C }
+```
+
+Nested collections and custom values use a struct Parser. Implement `IParser<T>` for the default path or `IParser<T, P>` for a policy path, read the cell explicitly, and pass it to the Parser or a span collection helper. Parsers are passed by value, so keep them stateless:
 
 ```csharp
 if (reader.TryReadNext(out var cell))
@@ -49,7 +58,7 @@ if (reader.TryReadNext(out cell))
 List<CustomValue> requiredValues = cell.ToListWith<CustomValue, CustomValueParser>(parser);
 ```
 
-Custom parsers can tokenize a cell with `SplitUnquoted`, which applies the same quote handling as the built-in collections. A trailing separator does not produce an empty final token, and `Count()` does not advance the splitter:
+Custom parsers can tokenize a cell with `SplitUnquoted`, which applies the same quote handling as the span collection helpers such as `ToList`. In `Backslash` mode, `LineReader<P>`'s own collection reads also honor escapes anywhere in a quoted cell, which a custom parser working from `TryReadNext` does not get. A trailing separator does not produce an empty final token, and `Count()` does not advance the splitter:
 
 ```csharp
 var tokens = cell.SplitUnquoted(policy.ArrSep, policy.EscapeMode);
@@ -72,6 +81,8 @@ reader.TryRead(ref values);
 ```
 
 Fixed arrays use the built-in parser for supported unmanaged scalar and enum element types. To customize separators, call `TryParse(span, policy)` or use `LineReader<P>.TryRead(ref values)`. There is currently no public `IParser` overload for custom FixedArray element types. Parsing commits only after every element succeeds, so a failed parse preserves the previous count and elements.
+
+Unity serializes the elements only for types it supports. `DateTime` and enums wider than 32 bits parse, but a serialized fixed array of them, such as a `DataTable` row field, keeps its count and loses its values. Store ticks as `long`, or use a 32-bit enum, for values that must survive serialization.
 
 ## DataTable migration
 
@@ -97,6 +108,6 @@ foreach (var row in table)
 
 This repository does not include a Unity test host or automated test runner. Run validation locally from the Unity project that consumes this package.
 
-Tests marked `Explicit` are benchmark probes; run them explicitly when collecting performance measurements.
+Tests marked `Explicit` are benchmark probes; run them explicitly when collecting performance measurements. Performance tests live in their own assembly, which compiles only when the Performance Testing package (`com.unity.test-framework.performance` 2.0 or newer) is installed, so the functional tests do not depend on it.
 
 Exercise core boundary tests with overflow checking both enabled and disabled. Standalone .NET tests and reference-assembly compilation do not validate Unity object lifetimes, AssetDatabase operations, or Mono/IL2CPP Player behavior.

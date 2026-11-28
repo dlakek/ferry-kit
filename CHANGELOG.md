@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added `ParseHelper.ToStr(QuoteEscapeMode)` for unescaping quoted text with an explicit escape mode.
+- Added `ParseHelper.ToEnum<T, P>` and `TryToEnum<T, P>`, which apply a policy's `IgnoreCase` to enum parsing.
+
+### Changed
+
+- A string value loses its quotes only when it is exactly one quoted section, the rule `LineReader` cells now follow, so a value of several sections such as `"a"x"b"` keeps its quotes. In `Csv` mode a doubled quote outside quotes still reads as one quote, so the elements of a quoted cell such as `"say ""hi"";bye"` decode as before.
+- String reads follow the policy's `QuoteEscapeMode`: `Backslash` removes escaping backslashes inside quoted sections, and `None` keeps quoted content unchanged.
+- Integer color channels are clamped to 0–255 instead of keeping only their low byte.
+- Singletons share one application-quit flag, set by `Application.quitting` and by each instance's `OnApplicationQuit` message, instead of a flag per singleton type. The message keeps the flag working after a domain reload during Play Mode, which removes the event subscription. The scene search on a cache miss moved out of the inlined `Instance` getter.
+- Singleton fallbacks create a missing instance or log its absence only in Play Mode, so Edit Mode code no longer adds GameObjects to the edited scene.
+- Documented that singletons must be placed on root objects to persist across scene loads, because Unity applies `DontDestroyOnLoad` only to roots.
+- `Truncate` returns an empty string for a non-positive length and treats a null suffix as empty. Rich-text helpers format null text and attribute values as empty strings, like their `StringBuilder` counterparts.
+- `ListHelper.Assign` and `Append` with a creator throw `ArgumentNullException` for a null creator before changing the list, even when the count is zero or negative, where they used to do nothing.
+- `TextParser.TryParse` failure reasons identify unconsumed trailing columns, matching the `Parse` exception message.
+- `ArrayHelper.FindAll` stages matches in a pooled buffer that grows on demand, so a sparse match in a large array no longer allocates storage sized to the remaining input. Beyond 64K matches the staging buffer is allocated at the remaining size instead of rented, so a call never allocates more than before or leaves a large buffer in the pool.
+- The `Dictionary`, `HashSet`, and `LinkedList` `ForEach` helpers drive their enumerators without `foreach`, whose try/finally kept Mono from inlining them.
+- `DevLog` compiles its calls for `UNITY_INCLUDE_INSTRUMENTATION` on Unity 6.6 and newer, and keeps honoring `DEVELOPMENT_BUILD` until Unity stops defining it in 6.8 and the 7000 series, without the UAC0009 deprecation warning.
+- Performance tests moved to their own assembly, which compiles only when the Performance Testing package is installed; the functional tests no longer reference it.
+- Documented that Unity does not serialize `DateTime` or enums wider than 32 bits, so a serialized fixed array of them keeps its count and loses its values.
+- Documented that enum flags always use `|`, and that sets and dictionaries of combined flags need a policy with another set or dictionary separator.
+
+### Fixed
+
+- `LineReader` no longer strips the outer quotes of a cell made of several quoted sections, such as `"a;b";"c;d"` or `"k1"="v1"|"k2"="v2"`, which broke collection and dictionary cells. Detecting a single quoted section is part of the column scan, which also drops one search per quoted cell: reading quoted cells is about 13% faster on Mono, and unquoted cells keep their previous search path.
+- `LineReader<P>` string reads unescape quoted cells with the policy's escape mode instead of always applying CSV rules.
+- In `Backslash` mode, `LineReader<P>` collection and pair reads of a quoted cell honor its escapes anywhere in the cell, so `"x\"y;z"` reads as `x"y`, `z` instead of one element that keeps its backslash.
+- `ArrayHelper.GetRange` throws `ArgumentNullException` for a null array and `ArgumentOutOfRangeException` for an invalid range even when `index + count` overflows, no longer looks up the element type through reflection for ordinary arrays, and on Mono no longer throws for covariant arrays, whose copy keeps their element type.
+- `SingletonDynamic<T>.Instance` no longer creates a GameObject when it is first accessed during application quit.
+- The first singleton instance to run `Awake` replaces an inactive instance that a lookup cached before its `Awake`, instead of destroying itself as a duplicate. An active instance handed out by a lookup keeps its place among duplicates.
+- Inactive singleton instances found by lookup before their `Awake` are reset when entering Play Mode with domain reload disabled.
+- The data importer disposes its `SerializedObject` explicitly.
+
 ## [0.3.0] - 2026-11-04
 
 ### Added

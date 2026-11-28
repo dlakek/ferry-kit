@@ -12,7 +12,7 @@ namespace FerryKit.Core
 
         public static ReadOnlySpan<char> HexTable => "0123456789ABCDEF";
 
-        // Rich-text tags.
+        // Rich-text tags. Null text and attribute values are formatted as empty strings, as StringBuilder.Append does.
         [MethodImpl(Opt.Inline)] public static string Bold(this string str) => str.FormatTag('b');
         [MethodImpl(Opt.Inline)] public static string Italic(this string str) => str.FormatTag('i');
         [MethodImpl(Opt.Inline)] public static string Strike(this string str) => str.FormatTag('s');
@@ -22,7 +22,8 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static string Size(this string str, int size) => str.FormatTag("size", size);
         [MethodImpl(Opt.Inline)] public static string Link(this string str, string url) => str.FormatTag("link", url);
         [MethodImpl(Opt.Inline)] public static string Color(this string str, string color) => str.FormatTag("color", color);
-        [MethodImpl(Opt.Inline)] public static string Color(this string str, int r, int g, int b) => str.FormatTag(r, g, b);
+        /// <summary>Clamps each channel to 0-255 instead of keeping only its low byte.</summary>
+        [MethodImpl(Opt.Inline)] public static string Color(this string str, int r, int g, int b) => str.FormatTag(r.ClampToByte(), g.ClampToByte(), b.ClampToByte());
 
         // Character and boundary checks.
         [MethodImpl(Opt.Inline)] public static bool IsNumericStart(this char value) => value is >= '0' and <= '9' or '+' or '-';
@@ -60,11 +61,21 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static ReadOnlySpan<char> TrimStartOne(this ReadOnlySpan<char> value, char trimChar) => !value.IsEmpty && value[0] == trimChar ? value[1..] : value;
 
         // Transformations. Span overloads stage short results on the stack and long results in a pooled buffer.
+
+        /// <summary>
+        /// Shortens <paramref name="str"/> to <paramref name="len"/> characters ending with <paramref name="suffix"/>.
+        /// Null, empty, and already short input is returned as is; otherwise a non-positive length returns an empty string.
+        /// A null suffix is treated as empty.
+        /// </summary>
         public static string Truncate(this string str, int len, string suffix = "...")
         {
             if (string.IsNullOrEmpty(str) || str.Length <= len)
                 return str;
 
+            if (len <= 0)
+                return string.Empty;
+
+            suffix ??= string.Empty;
             if (len <= suffix.Length)
                 return suffix[..len];
 
@@ -75,11 +86,20 @@ namespace FerryKit.Core
             });
         }
 
+        /// <summary>
+        /// Shortens <paramref name="span"/> to <paramref name="len"/> characters ending with <paramref name="suffix"/>.
+        /// Empty and already short input is copied as is; otherwise a non-positive length returns an empty string.
+        /// A null suffix is treated as empty.
+        /// </summary>
         public static string Truncate(this ReadOnlySpan<char> span, int len, string suffix = "...")
         {
             if (span.IsEmpty || span.Length <= len)
                 return span.ToString();
 
+            if (len <= 0)
+                return string.Empty;
+
+            suffix ??= string.Empty;
             if (len <= suffix.Length)
                 return suffix[..len];
 
@@ -193,6 +213,7 @@ namespace FerryKit.Core
         // The opening and closing tag writes stay inline because shared helpers measured slower on Mono.
         private static string FormatTag(this string str, char tag)
         {
+            str ??= string.Empty;
             return string.Create(Tag.CharTagLen + str.Length, (str, tag), static (span, state) =>
             {
                 span[0] = '<';
@@ -208,6 +229,7 @@ namespace FerryKit.Core
 
         private static string FormatTag(this string str, string tag)
         {
+            str ??= string.Empty;
             return string.Create(Tag.StrTagLen + str.Length + tag.Length * 2, (str, tag), static (span, state) =>
             {
                 var t = state.tag.AsSpan();
@@ -230,8 +252,10 @@ namespace FerryKit.Core
         /// </summary>
         private static string FormatTag<T>(this string str, string tag, T value)
         {
+            str ??= string.Empty;
+            // A null string value has no characters; AsSpan below also yields an empty span for it.
             int valLen = typeof(T) == typeof(string)
-                ? Unsafe.As<T, string>(ref value).Length
+                ? Unsafe.As<T, string>(ref value)?.Length ?? 0
                 : Unsafe.As<T, int>(ref value).Digits();
 
             return string.Create(Tag.AttrTagLen + str.Length + tag.Length * 2 + valLen, (str, tag, value), static (span, state) =>
@@ -262,8 +286,9 @@ namespace FerryKit.Core
             });
         }
 
-        private static string FormatTag(this string str, int r, int g, int b)
+        private static string FormatTag(this string str, byte r, byte g, byte b)
         {
+            str ??= string.Empty;
             return string.Create(Tag.ColorHexTagLen + str.Length, (str, r, g, b), static (span, state) =>
             {
                 var hexTable = HexTable;
@@ -279,6 +304,9 @@ namespace FerryKit.Core
                 Tag.ColorSuffix.AsSpan().CopyTo(span[^Tag.ColorSuffixLen..]);
             });
         }
+
+        [MethodImpl(Opt.Inline)]
+        internal static byte ClampToByte(this int value) => unchecked((uint)value) <= byte.MaxValue ? (byte)value : value < 0 ? byte.MinValue : byte.MaxValue;
 
         [MethodImpl(Opt.Inline)]
         private static int Digits(this int value)
@@ -380,8 +408,14 @@ namespace FerryKit.Core
         public static StringBuilder AppendColor(this StringBuilder sb, string text, string color)
             => sb.Append("<color=").Append(color).Append('>').Append(text).Append("</color>");
 
+        /// <summary>Clamps each channel to 0-255 instead of keeping only its low byte.</summary>
         [MethodImpl(Opt.Inline)]
         public static StringBuilder AppendColor(this StringBuilder sb, string text, int r, int g, int b)
+            => sb.AppendColorHex(text, r.ClampToByte(), g.ClampToByte(), b.ClampToByte());
+
+        // A public byte overload would make calls that mix byte and int arguments ambiguous, so byte channels stay private.
+        [MethodImpl(Opt.Inline)]
+        private static StringBuilder AppendColorHex(this StringBuilder sb, string text, byte r, byte g, byte b)
         {
             var hex = StringHelper.HexTable;
             return sb.Append("<color=#")

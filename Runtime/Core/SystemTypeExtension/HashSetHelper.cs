@@ -6,12 +6,14 @@ namespace FerryKit.Core
 {
     public static class HashSetHelper
     {
+        // The enumerator is driven without foreach: its try/finally would stop Mono from inlining, and this enumerator's Dispose does nothing.
         [MethodImpl(Opt.Inline)]
         public static void ForEach<T>(this HashSet<T> collection, Action<T> action)
         {
-            foreach (var e in collection)
+            var e = collection.GetEnumerator();
+            while (e.MoveNext())
             {
-                action(e);
+                action(e.Current);
             }
         }
     }

@@ -2,6 +2,7 @@ using NUnit.Framework;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace FerryKit.Core.Tests.Functional
 {
@@ -186,6 +187,323 @@ namespace FerryKit.Core.Tests.Functional
             string input = $"\"{prefix}\"\"b\"";
 
             Assert.That(input.AsSpan().ToStr(), Is.EqualTo($"{prefix}\"b"));
+
+            string backslashInput = $"\"{prefix}\\\"b\"";
+            Assert.That(backslashInput.AsSpan().ToStr(QuoteEscapeMode.Backslash), Is.EqualTo($"{prefix}\"b"));
+        }
+
+        [Test]
+        public void LineReader_KeepsQuotesOfCellsWithSeveralQuotedSections()
+        {
+            var reader = new LineReader("1,\"a;b\";\"c;d\",\"k1\"=\"v1\"|\"k2\"=\"v2\",2");
+            Assert.That(reader.Read<int>(), Is.EqualTo(1));
+            Assert.That(reader.ReadList<string>(), Is.EqualTo(new[] { "a;b", "c;d" }));
+            CollectionAssert.AreEquivalent(new Dictionary<string, string> { ["k1"] = "v1", ["k2"] = "v2" }, reader.ReadDictionary<string, string>());
+            Assert.That(reader.Read<int>(), Is.EqualTo(2));
+            Assert.That(reader.HasRemaining, Is.False);
+
+            var tried = new LineReader("\"a;b\";\"c;d\",\"k1\"=\"v1\"|\"k2\"=\"v2\"");
+            Assert.That(tried.TryRead(out List<string> list), Is.True);
+            Assert.That(list, Is.EqualTo(new[] { "a;b", "c;d" }));
+            Assert.That(tried.TryRead(out Dictionary<string, string> dictionary), Is.True);
+            Assert.That(dictionary["k2"], Is.EqualTo("v2"));
+
+            // A cell that is one quoted section is still unwrapped, including the last cell of a line.
+            var single = new LineReader("\"a;b\",\"x\"\"y\",\"a\"x\"b\"");
+            Assert.That(single.ReadList<string>(), Is.EqualTo(new[] { "a", "b" }));
+            Assert.That(single.Read<string>(), Is.EqualTo("x\"y"));
+            Assert.That(single.TryReadNext(out var raw), Is.True);
+            Assert.That(raw.ToString(), Is.EqualTo("\"a\"x\"b\""));
+            // String reads follow the same rule, so a cell of several sections keeps its quotes.
+            Assert.That(new LineReader("\"a\"x\"b\"").Read<string>(), Is.EqualTo("\"a\"x\"b\""));
+        }
+
+        [Test]
+        public void LineReader_MatchesScalarReferenceCellBoundariesAndQuoteRemoval()
+        {
+            char[] alphabet = { 'a', ',', '"', '\\' };
+            for (int length = 0, combinations = 1; length <= 6; ++length, combinations *= alphabet.Length)
+            {
+                var buffer = new char[length];
+                for (int code = 0; code < combinations; ++code)
+                {
+                    int value = code;
+                    for (int i = 0; i < length; ++i, value /= alphabet.Length)
+                        buffer[i] = alphabet[value % alphabet.Length];
+                    string text = new(buffer);
+                    foreach (QuoteEscapeMode mode in Enum.GetValues(typeof(QuoteEscapeMode)))
+                    {
+                        var reader = new LineReader<CustomPolicy>(text, new CustomPolicy(escapeMode: mode));
+                        for (int begin = 0; ; )
+                        {
+                            int end = ReferenceColumnEnd(text, begin, mode);
+                            string cell = end == -1 ? text[begin..] : text[begin..end];
+                            bool singleQuoted = IsReferenceSingleQuoted(cell, mode);
+                            string expected = singleQuoted ? cell[1..^1] : cell;
+                            if (!reader.TryReadNext(out var actual) || actual.ToString() != expected)
+                                Assert.Fail($"Cell mismatch: {text}, mode={mode}, begin={begin}, expected={expected}, actual={actual.ToString()}.");
+                            string expectedString = singleQuoted ? ReferenceUnescape(expected, mode)
+                                : mode == QuoteEscapeMode.Csv ? cell.Replace("\"\"", "\"") : cell;
+                            string actualString = cell.AsSpan().ToStr(mode);
+                            if (actualString != expectedString)
+                                Assert.Fail($"String mismatch: {cell}, mode={mode}, expected={expectedString}, actual={actualString}.");
+                            if (end == -1)
+                                break;
+                            begin = end + 1;
+                        }
+                        if (reader.TryReadNext(out _))
+                            Assert.Fail($"Unexpected extra cell: {text}, mode={mode}.");
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void StringReads_UnescapeQuotedCellsWithPolicyEscapeMode()
+        {
+            var backslash = new CustomPolicy(escapeMode: QuoteEscapeMode.Backslash);
+            var reader = new LineReader<CustomPolicy>("\"a\\\"b\\\\c\",\"x\\,y\",p\\q", backslash);
+            Assert.That(reader.Read<string>(), Is.EqualTo("a\"b\\c"));
+            Assert.That(reader.TryRead(out string escapedSeparator), Is.True);
+            Assert.That(escapedSeparator, Is.EqualTo("x,y"));
+            Assert.That(reader.Read<string>(), Is.EqualTo("p\\q"));
+            Assert.That("\"a\\\"b\";c".AsSpan().ToList<string, CustomPolicy>(backslash), Is.EqualTo(new[] { "a\"b", "c" }));
+
+            var none = new CustomPolicy(escapeMode: QuoteEscapeMode.None);
+            var noneReader = new LineReader<CustomPolicy>("\"a,b\",\"a\\b\",\"a\"\"b\"", none);
+            Assert.That(noneReader.Read<string>(), Is.EqualTo("a,b"));
+            Assert.That(noneReader.Read<string>(), Is.EqualTo("a\\b"));
+            // Without escapes, "a""b" is two adjacent sections rather than one, so it is kept as written.
+            Assert.That(noneReader.TryRead(out string kept), Is.True);
+            Assert.That(kept, Is.EqualTo("\"a\"\"b\""));
+
+            var csvReader = new LineReader("\"a\"\"b\",a\"\"b");
+            Assert.That(csvReader.Read<string>(), Is.EqualTo("a\"b"));
+            Assert.That(csvReader.Read<string>(), Is.EqualTo("a\"b"));
+
+            Assert.That("a\"\"b".AsSpan().ToStr(), Is.EqualTo("a\"b"));
+            Assert.That(" \"a\"\"b\" ".AsSpan().ToStr(), Is.EqualTo("a\"b"));
+            Assert.That("\"a\"\"b\"".AsSpan().ToStr(QuoteEscapeMode.None), Is.EqualTo("\"a\"\"b\""));
+            // The final quote is escaped, so the section never closes and the text is kept.
+            Assert.That("\"a\\\"b\\\"".AsSpan().ToStr(QuoteEscapeMode.Backslash), Is.EqualTo("\"a\\\"b\\\""));
+            Assert.That("\"a\\\\\"".AsSpan().ToStr(QuoteEscapeMode.Backslash), Is.EqualTo("a\\"));
+        }
+
+        [Test]
+        public void QuotedCellContent_KeepsCsvEscapesForCollectionsPairsAndManualReads()
+        {
+            // A quoted cell is handed out without unescaping, so its elements still read "" as one quote.
+            var reader = new LineReader("1,\"say \"\"hi\"\";bye\",\"k=a\"\"b\",\"a\"\"b\"");
+            Assert.That(reader.Read<int>(), Is.EqualTo(1));
+            Assert.That(reader.ReadList<string>(), Is.EqualTo(new[] { "say \"hi\"", "bye" }));
+            Assert.That(reader.ReadPair<string, string>(), Is.EqualTo(("k", "a\"b")));
+            Assert.That(reader.TryReadNext(out var cell), Is.True);
+            Assert.That(cell.ToString(), Is.EqualTo("a\"\"b"));
+            Assert.That(cell.ToStr(), Is.EqualTo("a\"b"));
+        }
+
+        [Test]
+        public void QuoteAndBackslashColumnSeparators_StillUnwrapSingleQuotedCells()
+        {
+            // These separators keep the established search rules, which never split this line, so the whole line is one cell.
+            var backslash = new LineReader<CustomPolicy>("\"5\"", new CustomPolicy(colSep: '\\', escapeMode: QuoteEscapeMode.Backslash));
+            Assert.That(backslash.Read<int>(), Is.EqualTo(5));
+
+            var quote = new LineReader<CustomPolicy>("\"5\"", new CustomPolicy(colSep: '"', escapeMode: QuoteEscapeMode.None));
+            Assert.That(quote.Read<int>(), Is.EqualTo(5));
+        }
+
+        [Test]
+        public void BackslashQuotedCollectionCells_HonorEscapesInEveryElement()
+        {
+            var policy = new CustomPolicy(escapeMode: QuoteEscapeMode.Backslash);
+            var reader = new LineReader<CustomPolicy>("\"x\\\"y;z\",\"a\\;b;c\",\"C:\\\\dir;D:\\\\x\",p\\q;r,\"1;2\"", policy);
+            Assert.That(reader.ReadList<string>(), Is.EqualTo(new[] { "x\"y", "z" }));
+            Assert.That(reader.ReadArray<string>(), Is.EqualTo(new[] { "a;b", "c" }));
+            Assert.That(reader.TryRead(out List<string> paths), Is.True);
+            Assert.That(paths, Is.EqualTo(new[] { "C:\\dir", "D:\\x" }));
+            // Unquoted cells keep their backslashes, and cells without escapes parse as before.
+            Assert.That(reader.ReadList<string>(), Is.EqualTo(new[] { "p\\q", "r" }));
+            Assert.That(reader.ReadList<int>(), Is.EqualTo(new[] { 1, 2 }));
+
+            var pairs = new LineReader<CustomPolicy>("\"k\\\"1=v\\=1|k2=v2\",\"a\\|b|c\",\"k=a\\\"b\",\"k=a\\\"b\"", policy);
+            var dictionary = pairs.ReadDictionary<string, string>();
+            Assert.That(dictionary.Count, Is.EqualTo(2));
+            Assert.That(dictionary["k\"1"], Is.EqualTo("v=1"));
+            Assert.That(dictionary["k2"], Is.EqualTo("v2"));
+            Assert.That(pairs.TryRead(out HashSet<string> set), Is.True);
+            Assert.That(set.SetEquals(new[] { "a|b", "c" }), Is.True);
+            Assert.That(pairs.ReadPair<string, string>(), Is.EqualTo(("k", "a\"b")));
+            Assert.That(pairs.TryRead(out (string, string) pair), Is.True);
+            Assert.That(pair, Is.EqualTo(("k", "a\"b")));
+
+            // Elements are trimmed like other string elements, except whitespace that an escape keeps.
+            var spaced = new LineReader<CustomPolicy>("\" a\\\"b ; c ;d\\ \"", policy);
+            Assert.That(spaced.ReadList<string>(), Is.EqualTo(new[] { "a\"b", "c", "d " }));
+        }
+
+        [Test]
+        public void BackslashQuotedListCells_MatchReferenceDecoding()
+        {
+            var policy = new CustomPolicy(escapeMode: QuoteEscapeMode.Backslash);
+            string[] pieces = { "a", " ", ";", "\\;", "\\\"", "\\\\", "\\ " };
+            var builder = new System.Text.StringBuilder();
+            for (int length = 0, combinations = 1; length <= 4; ++length, combinations *= pieces.Length)
+            {
+                for (int code = 0; code < combinations; ++code)
+                {
+                    builder.Clear();
+                    for (int i = 0, value = code; i < length; ++i, value /= pieces.Length)
+                        builder.Append(pieces[value % pieces.Length]);
+                    string content = builder.ToString();
+                    string line = "\"" + content + "\"";
+                    var expected = ReferenceBackslashList(content);
+
+                    var reader = new LineReader<CustomPolicy>(line, policy);
+                    var actual = reader.ReadList<string>();
+                    var tryReader = new LineReader<CustomPolicy>(line, policy);
+                    bool tried = tryReader.TryRead(out List<string> triedList);
+                    if (!actual.SequenceEqual(expected) || !tried || !triedList.SequenceEqual(expected))
+                        Assert.Fail($"List mismatch: {line}, expected=[{string.Join("|", expected)}], actual=[{string.Join("|", actual)}].");
+                }
+            }
+        }
+
+        [Test]
+        public void EnumPolicyOverloads_HonorIgnoreCase()
+        {
+            var ignoreCase = new CustomPolicy(ignoreCase: true);
+            Assert.That("a|b".AsSpan().ToEnum<Options, CustomPolicy>(ignoreCase), Is.EqualTo(Options.A | Options.B));
+            Assert.That("b".AsSpan().TryToEnum(out Options parsed, ignoreCase), Is.True);
+            Assert.That(parsed, Is.EqualTo(Options.B));
+            Assert.That("b".AsSpan().TryToEnum(out Options _, CustomPolicy.Default), Is.False);
+            Assert.Throws<FormatException>(() => "b".AsSpan().ToEnum<Options, CustomPolicy>(CustomPolicy.Default));
+        }
+
+        private static List<string> ReferenceBackslashList(string content)
+        {
+            if (content.IndexOf('\\') == -1 && string.IsNullOrWhiteSpace(content))
+                return new List<string>();
+
+            var elements = new List<List<(char Value, bool Escaped)>> { new() };
+            for (int i = 0; i < content.Length; ++i)
+            {
+                char value = content[i];
+                if (value == '\\' && i + 1 < content.Length)
+                    elements[^1].Add((content[++i], true));
+                else if (value == ';')
+                    elements.Add(new());
+                else
+                    elements[^1].Add((value, false));
+            }
+            // A trailing separator does not start another element.
+            if (elements.Count > 1 && elements[^1].Count == 0)
+                elements.RemoveAt(elements.Count - 1);
+
+            var result = new List<string>();
+            foreach (var element in elements)
+            {
+                int start = 0;
+                int end = element.Count;
+                while (start < end && !element[start].Escaped && char.IsWhiteSpace(element[start].Value))
+                    ++start;
+                while (end > start && !element[end - 1].Escaped && char.IsWhiteSpace(element[end - 1].Value))
+                    --end;
+                var text = new System.Text.StringBuilder();
+                for (int i = start; i < end; ++i)
+                    text.Append(element[i].Value);
+                result.Add(text.ToString());
+            }
+            return result;
+        }
+
+        [Test]
+        public void FlagSets_UseNonPipeSetSeparatorForCombinedFlags()
+        {
+            // Enum flags always use '|', so the default set separator splits combined flags into separate elements.
+            Assert.That("A|B".AsSpan().ToHashSet<Options>().SetEquals(new[] { Options.A, Options.B }), Is.True);
+            var policy = new CustomPolicy(setSep: '/', dictSep: '/');
+            Assert.That("A|B/B".AsSpan().ToHashSet<Options, CustomPolicy>(policy).SetEquals(new[] { Options.A | Options.B, Options.B }), Is.True);
+            Assert.That("A|B=1/B=2".AsSpan().ToDictionary<Options, int, CustomPolicy>(policy)[Options.A | Options.B], Is.EqualTo(1));
+        }
+
+        [Test]
+        public void TryParse_ReportsTrailingColumnsSeparatelyFromCellFailures()
+        {
+            Assert.That(TextParser.TryParse<TryRow>("1,ok,extra", out _, out string trailing), Is.False);
+            Assert.That(trailing, Does.Contain("cell: ok").And.Contain("unexpected trailing column"));
+            Assert.That(TextParser.TryParse<TryRow>("bad,ok", out _, out string failed), Is.False);
+            Assert.That(failed, Does.Contain("cell: bad").And.Not.Contain("trailing"));
+
+            var policy = new CustomPolicy(colSep: '\t');
+            Assert.That(TextParser.TryParse<PolicyTryRow<CustomPolicy>, CustomPolicy>("8\t0.5\tbeta\textra", policy, out _, out string policyReason), Is.False);
+            Assert.That(policyReason, Does.Contain("unexpected trailing column"));
+
+            var thrown = Assert.Throws<FormatException>(() => TextParser.Parse<Row>("1,ok,extra"));
+            Assert.That(thrown.Message, Is.EqualTo(trailing));
+        }
+
+        private static int ReferenceColumnEnd(string text, int begin, QuoteEscapeMode mode)
+        {
+            bool inQuotes = false;
+            for (int i = begin; i < text.Length; ++i)
+            {
+                char value = text[i];
+                if (inQuotes && mode == QuoteEscapeMode.Backslash && value == '\\')
+                {
+                    ++i;
+                    continue;
+                }
+                if (value == '"')
+                {
+                    if (inQuotes && mode == QuoteEscapeMode.Csv && i + 1 < text.Length && text[i + 1] == '"')
+                        ++i;
+                    else
+                        inQuotes = !inQuotes;
+                }
+                else if (!inQuotes && value == ',')
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private static string ReferenceUnescape(string content, QuoteEscapeMode mode)
+        {
+            if (mode == QuoteEscapeMode.Csv)
+                return content.Replace("\"\"", "\"");
+            if (mode != QuoteEscapeMode.Backslash)
+                return content;
+
+            var builder = new System.Text.StringBuilder(content.Length);
+            for (int i = 0; i < content.Length; ++i)
+                builder.Append(content[i] == '\\' && i + 1 < content.Length ? content[++i] : content[i]);
+            return builder.ToString();
+        }
+
+        private static bool IsReferenceSingleQuoted(string cell, QuoteEscapeMode mode)
+        {
+            if (cell.Length < 2 || cell[0] != '"')
+                return false;
+            for (int i = 1; i < cell.Length; ++i)
+            {
+                char value = cell[i];
+                if (mode == QuoteEscapeMode.Backslash && value == '\\')
+                {
+                    ++i;
+                    continue;
+                }
+                if (value != '"')
+                    continue;
+                if (mode == QuoteEscapeMode.Csv && i + 1 < cell.Length && cell[i + 1] == '"')
+                {
+                    ++i;
+                    continue;
+                }
+                return i == cell.Length - 1;
+            }
+            return false;
         }
 
         [Test]
