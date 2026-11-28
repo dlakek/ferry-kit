@@ -84,6 +84,8 @@ reader.TryRead(ref values);
 
 Fixed arrays use the built-in parser for supported unmanaged scalar and enum element types. To customize separators, call `TryParse(span, policy)` or use `LineReader<P>.TryRead(ref values)`. There is currently no public `IParser` overload for custom FixedArray element types. Parsing commits only after every element succeeds, so a failed parse preserves the previous count and elements.
 
+In `Backslash` mode a fixed array parses a quoted cell as written, without the escape handling of `LineReader<P>`'s collection reads, so its elements cannot contain escaped separators.
+
 Unity serializes the elements only for types it supports. `DateTime` and enums wider than 32 bits parse, but a serialized fixed array of them, such as a `DataTable` row field, keeps its count and loses its values. Store ticks as `long`, or use a 32-bit enum, for values that must survive serialization.
 
 ## DataTable migration

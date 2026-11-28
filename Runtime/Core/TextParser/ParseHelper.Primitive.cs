@@ -33,8 +33,9 @@ namespace FerryKit.Core
         /// Text made only of doubled quotes, such as <c>""</c>, is itself one quoted section and reads that way, and
         /// <see cref="QuoteEscapeMode.Backslash"/> escapes are honored only inside a quoted section.
         /// </summary>
-        // Not inlined on purpose: the string allocation dominates this call, while inlining its body into the generic
+        // Kept out of line on purpose: the string allocation dominates this call, while inlining its body into the generic
         // scalar dispatch measured about 5% slower for numeric dictionary cells on Mono.
+        [MethodImpl(Opt.NoInline)]
         public static string ToStr(this ReadOnlySpan<char> span, QuoteEscapeMode escapeMode)
         {
             var trimmed = span.Trim();

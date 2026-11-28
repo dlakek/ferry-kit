@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `LineReader` no longer strips the outer quotes of a cell made of several quoted sections, such as `"a;b";"c;d"` or `"k1"="v1"|"k2"="v2"`, which broke collection and dictionary cells. Detecting a single quoted section is part of the column scan, which also drops one search per quoted cell: reading quoted cells is about 13% faster on Mono, and unquoted cells keep their previous search path.
 - `LineReader<P>` string reads unescape quoted cells with the policy's escape mode instead of always applying CSV rules.
-- In `Backslash` mode, `LineReader<P>` resolves collection and pair boundaries before decoding escapes and converting the elements. With a period as the array separator, `"1\.5.2"` reads as the two floats `1.5` and `2`.
+- In `Backslash` mode, `LineReader<P>` resolves collection and pair boundaries before decoding escapes and converting the elements. With a period as the array separator, `"1\.5.2"` reads as the two floats `1.5` and `2`. Fixed arrays still parse the quoted cell as written.
 - `ArrayHelper.GetRange` throws `ArgumentNullException` for a null array and `ArgumentOutOfRangeException` for an invalid range even when `index + count` overflows, no longer looks up the element type through reflection for ordinary arrays, and on Mono no longer throws for covariant arrays, whose copy keeps their element type.
 - `SingletonDynamic<T>.Instance` no longer creates a GameObject when it is first accessed during application quit.
 - The first singleton instance to run `Awake` replaces an inactive instance that a lookup cached before its `Awake`, instead of destroying itself as a duplicate. An active instance handed out by a lookup keeps its place among duplicates.

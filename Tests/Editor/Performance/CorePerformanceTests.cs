@@ -312,7 +312,8 @@ namespace FerryKit.Core.Tests.Performance
             Assert.That(first.Length, Is.EqualTo(values.Length - 1));
             if (PerformanceTestUtility.AllocationMeasurementSupported)
             {
-                const int overhead = 16 * 1024; // Pool bookkeeping and array headers vary by runtime.
+                // Pool bookkeeping and array headers vary by runtime; a per-core pool also creates stacks for each core.
+                int overhead = 16 * 1024 + Environment.ProcessorCount * 1024;
                 Assert.That(coldBytes, Is.LessThanOrEqualTo((values.Length + first.Length) * sizeof(int) + overhead));
             }
 

@@ -120,6 +120,8 @@ namespace FerryKit.Core.Tests.Functional
             yield return new EnterPlayMode();
             if (reloadScripts)
             {
+                // Other packages in the host project may log errors while the domain reloads; this test checks only the quit flag.
+                LogAssert.ignoreFailingMessages = true;
                 EditorUtility.RequestScriptReload();
                 yield return new WaitForDomainReload();
                 Assert.That(Application.isPlaying, Is.True);
