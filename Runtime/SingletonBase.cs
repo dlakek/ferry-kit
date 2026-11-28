@@ -46,8 +46,7 @@ namespace FerryKit
             OnBeforeDestroy();
         }
 
-        // Backs up the Application.quitting subscription, which a domain reload during Play Mode removes without running
-        // RuntimeInitializeOnLoadMethod again, and which an earlier subscriber that throws would skip. Unity sends it only at quit.
+        // Unity also sends this message if an earlier Application.quitting subscriber throws.
         private void OnApplicationQuit() => SingletonResetRegistry.MarkQuitting();
 
         internal static void ResetStatics() => _instance = null;
@@ -144,13 +143,21 @@ namespace FerryKit
         private static void ResetRegisteredSingletons()
         {
             _isQuitting = false;
-            // Static event subscriptions survive between Play Mode sessions when domain reload is disabled.
-            Application.quitting -= MarkQuitting;
-            Application.quitting += MarkQuitting;
+            SubscribeToQuit();
             foreach (var resetter in _resetters)
             {
                 resetter();
             }
+        }
+
+        // A script reload during Play Mode clears the event without running subsystem registration again.
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnLoadMethod]
+#endif
+        private static void SubscribeToQuit()
+        {
+            Application.quitting -= MarkQuitting;
+            Application.quitting += MarkQuitting;
         }
 
         internal static void MarkQuitting() => _isQuitting = true;

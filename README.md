@@ -39,6 +39,8 @@ Use `CustomPolicy.Default` when the generic policy type must be `CustomPolicy` w
 
 A cell or string value loses its outer quotes only when it is exactly one quoted section, so collection elements can be quoted individually: `1,"a;b";"c;d"` reads its second cell as the list `a;b`, `c;d`, and `"k1"="v1"|"k2"="v2"` reads as a dictionary. String values unescape only quoted text, using the policy's `QuoteEscapeMode`: `Csv` turns `""` into `"`, `Backslash` drops each escaping backslash, and `None` keeps the content. Other text, such as `"a"x"b"`, keeps its quotes. In `Csv` mode a doubled quote outside quotes still reads as one quote, because a quoted cell is handed out without unescaping: `1,"say ""hi"";bye"` reads its second cell as the list `say "hi"`, `bye`. An element made only of doubled quotes, such as `""`, is itself a quoted section and reads as empty. In `Backslash` mode every quote inside a quoted cell is escaped, so collection and pair reads honor escapes anywhere in such a cell: `"x\"y;z"` reads as the list `x"y`, `z`, and `\;` keeps a separator inside an element. `TryReadNext` still returns the quoted content as written, so custom parsers see the escapes.
 
+Escaped separators also work in typed elements. With `arrSep: '.'` and `QuoteEscapeMode.Backslash`, `ReadList<float>()` reads `"1\.5.2"` as `[1.5f, 2f]`.
+
 Enum flags are always joined with `|`, which is also the default set and dictionary separator. To keep combined flags in one set or dictionary element, choose another separator:
 
 ```csharp

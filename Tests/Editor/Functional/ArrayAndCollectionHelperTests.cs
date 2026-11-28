@@ -63,11 +63,27 @@ namespace FerryKit.Core.Tests.Functional
             Assert.That(ArrayHelper.FindAll(dense, static x => x % 3 == 0), Is.EqualTo(Array.FindAll(dense, static x => x % 3 == 0)));
             Assert.That(ArrayHelper.FindAll(dense, static _ => true), Is.EqualTo(dense));
 
-            // Past the pooled staging limit the buffer is allocated at the remaining size, whether or not every element matches.
             int[] large = Enumerable.Range(0, 1_500_000).ToArray();
             Assert.That(ArrayHelper.FindAll(large, static _ => true), Is.EqualTo(large));
             int[] halfMatched = Enumerable.Range(0, 200_000).ToArray();
             Assert.That(ArrayHelper.FindAll(halfMatched, static x => x % 2 == 1), Is.EqualTo(Array.FindAll(halfMatched, static x => x % 2 == 1)));
+        }
+
+        [Test]
+        public void ArrayFindAll_SnapshotsMatchesBeforeLaterPredicateCalls()
+        {
+            var source = Enumerable.Range(0, 150_000).ToArray();
+            int calls = 0;
+            var matches = ArrayHelper.FindAll(source, value =>
+            {
+                if (calls > 0)
+                    source[calls - 1] = -1;
+                source[calls++] = value + 1;
+                return value % 4 != 0;
+            });
+
+            Assert.That(calls, Is.EqualTo(source.Length));
+            Assert.That(matches, Is.EqualTo(Enumerable.Range(0, source.Length).Where(i => i % 4 != 0).Select(i => i + 1)));
         }
 
         [Test]

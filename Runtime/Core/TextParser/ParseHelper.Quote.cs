@@ -391,24 +391,40 @@ namespace FerryKit.Core
         /// </summary>
         private static string UnescapeBackslashes(this ReadOnlySpan<char> span)
         {
+            span.TryDecodeBackslashes(default(DefaultPolicy), out string result);
+            return result;
+        }
+
+        private static bool TryDecodeBackslashes<T, P>(this ReadOnlySpan<char> span, P policy, out T result) where P : struct, IParsePolicy
+        {
             int firstBackslash = span.IndexOf('\\');
             if (firstBackslash == -1)
-                return span.ToString();
+                return TryParseDecoded(span, policy, out result);
 
             if (span.Length <= _stackallocUnescapeLimit)
             {
                 Span<char> buffer = stackalloc char[span.Length];
-                return buffer[..span.UnescapeBackslashesTo(buffer, firstBackslash)].ToString();
+                int length = span.UnescapeBackslashesTo(buffer, firstBackslash);
+                return TryParseDecoded(buffer[..length], policy, out result);
             }
             var rented = ArrayPool<char>.Shared.Rent(span.Length);
             try
             {
-                return rented.AsSpan(0, span.UnescapeBackslashesTo(rented, firstBackslash)).ToString();
+                int length = span.UnescapeBackslashesTo(rented, firstBackslash);
+                return TryParseDecoded(rented.AsSpan(0, length), policy, out result);
             }
             finally
             {
                 ArrayPool<char>.Shared.Return(rented);
             }
+        }
+
+        private static bool TryParseDecoded<T, P>(ReadOnlySpan<char> decoded, P policy, out T result) where P : struct, IParsePolicy
+        {
+            if (typeof(T) == typeof(string))
+                return TryCast(true, decoded.ToString(), out result);
+
+            return decoded.TryToImpl(policy, out result);
         }
 
         /// <summary>
@@ -435,6 +451,17 @@ namespace FerryKit.Core
         // no quotes of their own. Such content is rewritten for the regular collection parsers: separators are found with escapes
         // honored everywhere, and each element that holds an escape is trimmed and wrapped in quotes, which keeps the escape
         // until the parser unescapes the element value. Elements without escapes are copied unchanged.
+
+        internal readonly struct BackslashElementParser<T, P> : IParser<T, P> where P : struct, IParsePolicy
+        {
+            public T Parse(ReadOnlySpan<char> span, P policy)
+                => TryParse(span, policy, out T result) ? result : ThrowConversionFailed<T>(span);
+
+            public bool TryParse(ReadOnlySpan<char> span, P policy, out T result)
+                => span.IsSingleQuotedSection(QuoteEscapeMode.Backslash)
+                    ? span[1..^1].TryDecodeBackslashes(policy, out result)
+                    : span.TryToImpl(policy, out result);
+        }
 
         internal static BackslashCollectionCell RewriteBackslashElements(this ReadOnlySpan<char> content, char separator)
             => new(content, separator, hasSeparator: true, default, hasPairs: false);

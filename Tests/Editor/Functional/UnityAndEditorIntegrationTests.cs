@@ -109,9 +109,21 @@ namespace FerryKit.Core.Tests.Functional
 
         [UnityTest]
         public IEnumerator SingletonQuitFlag_BlocksCreationWhilePlayModeTearsDown()
+            => CheckQuitDuringTeardown(reloadScripts: false);
+
+        [UnityTest]
+        public IEnumerator SingletonQuitFlag_BlocksFirstLookupAfterScriptsReloadInPlayMode()
+            => CheckQuitDuringTeardown(reloadScripts: true);
+
+        private static IEnumerator CheckQuitDuringTeardown(bool reloadScripts)
         {
-            // The probe writes its observations into static fields because it records them while Play Mode destroys it.
             yield return new EnterPlayMode();
+            if (reloadScripts)
+            {
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+                Assert.That(Application.isPlaying, Is.True);
+            }
             QuitProbe.Reset();
             var probe = new GameObject("quit-probe").AddComponent<QuitProbe>();
             // A project's own start scene may load another scene; only quitting should destroy the probe.

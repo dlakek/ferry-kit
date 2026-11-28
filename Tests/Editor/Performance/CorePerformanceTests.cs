@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 using Unity.PerformanceTesting;
+using Unity.Profiling;
 
 namespace FerryKit.Core.Tests.Performance
 {
@@ -10,6 +11,7 @@ namespace FerryKit.Core.Tests.Performance
     public class CorePerformanceTests
     {
         [Flags] private enum Options : byte { None = 0, A = 1, B = 2 }
+        private enum FindAllValue { Keep, Skip }
         private enum SmallEnum
         {
             Value00, Value01, Value02, Value03, Value04, Value05, Value06, Value07,
@@ -295,6 +297,33 @@ namespace FerryKit.Core.Tests.Performance
             PerformanceTestUtility.Measure("BitArrayIdPool acquire/release", bitPoolCycle);
             PerformanceTestUtility.Measure("RecyclableIdPool acquire/release", recyclableCycle);
             PerformanceTestUtility.AssertNoAllocationIfSupported(arrayResult);
+        }
+
+        [Test]
+        public void FindAll_DenseInputBoundsColdAndWarmAllocations()
+        {
+            // A private element type isolates these pool buckets from other tests.
+            var values = new FindAllValue[100_000];
+            values[^1] = FindAllValue.Skip;
+            Predicate<FindAllValue> match = static value => value == FindAllValue.Keep;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            var first = ArrayHelper.FindAll(values, match);
+            long coldBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(first.Length, Is.EqualTo(values.Length - 1));
+            if (PerformanceTestUtility.AllocationMeasurementSupported)
+            {
+                const int overhead = 16 * 1024; // Pool bookkeeping and array headers vary by runtime.
+                Assert.That(coldBytes, Is.LessThanOrEqualTo((values.Length + first.Length) * sizeof(int) + overhead));
+            }
+
+            using var allocations = new ProfilerRecorder(ProfilerCategory.Memory, "GC.Alloc", 1,
+                ProfilerRecorderOptions.CollectOnlyOnCurrentThread | ProfilerRecorderOptions.SumAllSamplesInFrame);
+            allocations.Start();
+            var second = ArrayHelper.FindAll(values, match);
+            allocations.Stop();
+            Assert.That(second.Length, Is.EqualTo(first.Length));
+            Assert.That(allocations.Count, Is.EqualTo(1));
+            Assert.That(allocations.GetSample(0).Count, Is.EqualTo(1), "Only the result array should be allocated on reuse.");
         }
 
         [Test, Explicit("Run explicitly when collecting performance measurements.")]

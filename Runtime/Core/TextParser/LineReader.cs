@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using static FerryKit.Core.ParseHelper;
 
 namespace FerryKit.Core
 {
@@ -230,70 +231,70 @@ namespace FerryKit.Core
         private readonly T[] ReadRewrittenArray<T>(ReadOnlySpan<char> cell)
         {
             using var rewritten = cell.RewriteBackslashElements(_policy.ArrSep);
-            return rewritten.Span.ToArray<T, P>(_policy);
+            return rewritten.Span.ToArrayWith<T, P, BackslashElementParser<T, P>>(_policy, default);
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly List<T> ReadRewrittenList<T>(ReadOnlySpan<char> cell)
         {
             using var rewritten = cell.RewriteBackslashElements(_policy.ArrSep);
-            return rewritten.Span.ToList<T, P>(_policy);
+            return rewritten.Span.ToListWith<T, P, BackslashElementParser<T, P>>(_policy, default);
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly HashSet<T> ReadRewrittenHashSet<T>(ReadOnlySpan<char> cell)
         {
             using var rewritten = cell.RewriteBackslashElements(_policy.SetSep);
-            return rewritten.Span.ToHashSet<T, P>(_policy);
+            return rewritten.Span.ToHashSetWith<T, P, BackslashElementParser<T, P>>(_policy, default);
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly Dictionary<K, V> ReadRewrittenDictionary<K, V>(ReadOnlySpan<char> cell)
         {
             using var rewritten = cell.RewriteBackslashPairs(_policy.DictSep, _policy.PairSep);
-            return rewritten.Span.ToDictionary<K, V, P>(_policy);
+            return rewritten.Span.ToDictionaryWith<K, V, P, BackslashElementParser<K, P>, BackslashElementParser<V, P>>(_policy, default, default);
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly (K, V) ReadRewrittenPair<K, V>(ReadOnlySpan<char> cell)
         {
             using var rewritten = cell.RewriteBackslashPair(_policy.PairSep);
-            return rewritten.Span.ToPair<K, V, P>(_policy);
+            return rewritten.Span.ToPairWith<K, V, P, BackslashElementParser<K, P>, BackslashElementParser<V, P>>(_policy, default, default);
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly bool TryReadRewritten<T>(ReadOnlySpan<char> cell, out T[] result)
         {
             using var rewritten = cell.RewriteBackslashElements(_policy.ArrSep);
-            return rewritten.Span.TryToArray(out result, _policy);
+            return rewritten.Span.TryToArrayWith(out result, _policy, default(BackslashElementParser<T, P>));
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly bool TryReadRewritten<T>(ReadOnlySpan<char> cell, out List<T> result)
         {
             using var rewritten = cell.RewriteBackslashElements(_policy.ArrSep);
-            return rewritten.Span.TryToList(out result, _policy);
+            return rewritten.Span.TryToListWith(out result, _policy, default(BackslashElementParser<T, P>));
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly bool TryReadRewritten<T>(ReadOnlySpan<char> cell, out HashSet<T> result)
         {
             using var rewritten = cell.RewriteBackslashElements(_policy.SetSep);
-            return rewritten.Span.TryToHashSet(out result, _policy);
+            return rewritten.Span.TryToHashSetWith(out result, _policy, default(BackslashElementParser<T, P>));
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly bool TryReadRewritten<K, V>(ReadOnlySpan<char> cell, out Dictionary<K, V> result)
         {
             using var rewritten = cell.RewriteBackslashPairs(_policy.DictSep, _policy.PairSep);
-            return rewritten.Span.TryToDictionary(out result, _policy);
+            return rewritten.Span.TryToDictionaryWith(out result, _policy, default(BackslashElementParser<K, P>), default(BackslashElementParser<V, P>));
         }
 
         [MethodImpl(Opt.NoInline)]
         private readonly bool TryReadRewritten<K, V>(ReadOnlySpan<char> cell, out (K, V) result)
         {
             using var rewritten = cell.RewriteBackslashPair(_policy.PairSep);
-            return rewritten.Span.TryToPair(out result, _policy);
+            return rewritten.Span.TryToPairWith(out result, _policy, default(BackslashElementParser<K, P>), default(BackslashElementParser<V, P>));
         }
 
         [MethodImpl(Opt.NoInline)]

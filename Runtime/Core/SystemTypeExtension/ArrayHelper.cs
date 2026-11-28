@@ -11,7 +11,7 @@ namespace FerryKit.Core
     public static class ArrayHelper
     {
         private const int _findAllInitialCapacity = 16;
-        // The pool keeps every buffer returned to it, so FindAll stages at most this many matches in pooled storage.
+        // After 64K staged matches, a large unprocessed tail uses a private result buffer.
         private const int _findAllPooledMaxLength = 64 * 1024;
 
         // Value search.
@@ -63,7 +63,7 @@ namespace FerryKit.Core
             for (int i = 0; i < collection.Length; ++i)
             {
                 if (match(collection[i]))
-                    return collection.FindAllFrom(i, match);
+                    return collection.FindAllFrom(i, match, 0);
             }
             return Array.Empty<T>();
         }
@@ -125,51 +125,64 @@ namespace FerryKit.Core
         }
 
         /// <summary>
-        /// Stages matches in a pooled buffer that doubles as needed, so a sparse match in a large array does not allocate
-        /// storage sized to the remaining input. Past <see cref="_findAllPooledMaxLength"/> matches the staging buffer is
-        /// allocated at the remaining size instead of rented, as the list sized to the remaining input used to be, so a single
-        /// large call neither allocates more than before nor leaves a large buffer in the pool.
+        /// Each full chunk owns a range of the final result. Keeping the chunks until the count is known
+        /// avoids copying earlier matches into each new rental. Chunk sizes grow with the prefix and shrink with the tail.
         /// </summary>
-        private static T[] FindAllFrom<T>(this T[] collection, int first, Predicate<T> match)
+        private static T[] FindAllFrom<T>(this T[] collection, int first, Predicate<T> match, int offset)
         {
-            var pool = ArrayPool<T>.Shared;
-            bool clearOnReturn = RuntimeHelpers.IsReferenceOrContainsReferences<T>();
             int remaining = collection.Length - first;
-            var pooled = pool.Rent(Math.Min(remaining, _findAllInitialCapacity));
-            var buffer = pooled;
+            if (remaining == 1)
+            {
+                var result = new T[offset + 1];
+                result[offset] = collection[first];
+                return result;
+            }
+            if (offset >= _findAllPooledMaxLength && remaining > _findAllPooledMaxLength)
+                return collection.FindAllLargeTail(first, match, offset);
+
+            // Pool buckets round up. Requesting at most half the tail avoids renting a large, mostly unused bucket.
+            int capacity = Math.Min(Math.Max(_findAllInitialCapacity, offset), remaining / 2);
+            var chunk = ArrayPool<T>.Shared.Rent(capacity);
             try
             {
-                int count = 0;
-                buffer[count++] = collection[first];
+                chunk[0] = collection[first];
+                int count = 1;
                 for (int i = first + 1; i < collection.Length; ++i)
                 {
                     if (!match(collection[i]))
                         continue;
 
-                    if (count == buffer.Length)
+                    if (count == chunk.Length)
                     {
-                        // An allocated buffer holds every remaining element, so it never grows again; until then the buffer is pooled.
-                        bool allocate = count > _findAllPooledMaxLength / 2;
-                        var grown = allocate ? new T[remaining] : pool.Rent(Math.Min(count * 2, remaining));
-                        Array.Copy(buffer, grown, count);
-                        pool.Return(pooled, clearOnReturn);
-                        pooled = allocate ? null : grown;
-                        buffer = grown;
+                        var result = collection.FindAllFrom(i, match, offset + count);
+                        Array.Copy(chunk, 0, result, offset, count);
+                        return result;
                     }
-                    buffer[count++] = collection[i];
+                    chunk[count++] = collection[i];
                 }
-                if (pooled == null && count == buffer.Length)
-                    return buffer;
-
-                var result = new T[count];
-                Array.Copy(buffer, result, count);
-                return result;
+                var matches = new T[offset + count];
+                Array.Copy(chunk, 0, matches, offset, count);
+                return matches;
             }
             finally
             {
-                if (pooled != null)
-                    pool.Return(pooled, clearOnReturn);
+                ArrayPool<T>.Shared.Return(chunk, RuntimeHelpers.IsReferenceOrContainsReferences<T>());
             }
+        }
+
+        // Reserve the prefix for the full chunks. When every remaining item matches, this allocation is the result.
+        private static T[] FindAllLargeTail<T>(this T[] collection, int first, Predicate<T> match, int offset)
+        {
+            var result = new T[offset + (collection.Length - first)];
+            int count = offset;
+            result[count++] = collection[first];
+            for (int i = first + 1; i < collection.Length; ++i)
+            {
+                if (match(collection[i]))
+                    result[count++] = collection[i];
+            }
+            Array.Resize(ref result, count);
+            return result;
         }
 
         [MethodImpl(Opt.NoInline)]

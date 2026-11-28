@@ -112,7 +112,7 @@ namespace FerryKit.Tests
             {
                 go.AddComponent<QuitMessagePlayerSingleton>();
                 QuitFlag.SetValue(null, false);
-                // A domain reload during Play Mode drops the Application.quitting subscription, but Unity still sends this message.
+                // The Unity message also marks shutdown independently of the event.
                 go.SendMessage("OnApplicationQuit");
                 Assert.That((bool)QuitFlag.GetValue(null), Is.True);
             }

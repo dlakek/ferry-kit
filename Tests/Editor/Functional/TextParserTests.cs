@@ -343,6 +343,31 @@ namespace FerryKit.Core.Tests.Functional
         }
 
         [Test]
+        public void BackslashQuotedCells_DecodeBeforeConvertingTypedElements()
+        {
+            var policy = new CustomPolicy(arrSep: '.', setSep: '.', dictSep: '.', escapeMode: QuoteEscapeMode.Backslash);
+            const string numbers = "\"1\\.5.2\"";
+            var reader = new LineReader<CustomPolicy>(numbers + "," + numbers + "," + numbers, policy);
+            Assert.That(reader.TryRead(out List<float> list), Is.True);
+            Assert.That(list, Is.EqualTo(new[] { 1.5f, 2f }));
+            Assert.That(reader.ReadArray<float>(), Is.EqualTo(list));
+            Assert.That(reader.ReadHashSet<float>().SetEquals(list), Is.True);
+
+            var pairs = new LineReader<CustomPolicy>("\"1\\.5=2\\.25.3=4\",\"key\\=name=\\1\"", policy);
+            Assert.That(pairs.TryRead(out Dictionary<float, float> dictionary), Is.True);
+            CollectionAssert.AreEquivalent(new Dictionary<float, float> { [1.5f] = 2.25f, [3f] = 4f }, dictionary);
+            Assert.That(pairs.ReadPair<string, bool>(), Is.EqualTo(("key=name", true)));
+
+            var padded = new LineReader<CustomPolicy>("\"" + new string('0', 600) + "\\1.2\"", policy);
+            Assert.That(padded.ReadList<int>(), Is.EqualTo(new[] { 1, 2 }));
+            const string invalid = "\"1\\.5.\\x\"";
+            var failed = new LineReader<CustomPolicy>(invalid, policy);
+            Assert.That(failed.TryRead(out float[] values), Is.False);
+            Assert.That(values, Is.Null);
+            Assert.Throws<FormatException>(() => new LineReader<CustomPolicy>(invalid, policy).ReadList<float>());
+        }
+
+        [Test]
         public void BackslashQuotedListCells_MatchReferenceDecoding()
         {
             var policy = new CustomPolicy(escapeMode: QuoteEscapeMode.Backslash);
