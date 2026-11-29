@@ -531,6 +531,10 @@ namespace FerryKit.Core
         /// </summary>
         private static int IndexOfEscapedSeparator(this ReadOnlySpan<char> span, char separator)
         {
+            // As in IndexOfUnquoted, a backslash separator never splits in backslash mode; each backslash stays an escape.
+            if (separator == '\\')
+                return -1;
+
             for (int i = 0; i < span.Length; ++i)
             {
                 char value = span[i];

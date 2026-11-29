@@ -115,15 +115,50 @@ namespace FerryKit.Core.Tests.Functional
         public IEnumerator SingletonQuitFlag_BlocksFirstLookupAfterScriptsReloadInPlayMode()
             => CheckQuitDuringTeardown(reloadScripts: true);
 
+        [UnityTest]
+        public IEnumerator SingletonQuitFlag_HoldsWhenAnEarlierQuittingCallbackReadsAndThrows()
+        {
+            // Without a domain reload on entry, a callback subscribed before Play Mode stays ahead of anything subscribed on entry.
+            bool optionsEnabled = EditorSettings.enterPlayModeOptionsEnabled;
+            var options = EditorSettings.enterPlayModeOptions;
+            EditorSettings.enterPlayModeOptionsEnabled = true;
+            EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload;
+            EarlierQuitCallback.Reset();
+            Application.quitting += EarlierQuitCallback.OnQuitting;
+            try
+            {
+                yield return new EnterPlayMode(expectDomainReload: false);
+                QuitProbe.Reset();
+                var probe = new GameObject("quit-probe").AddComponent<QuitProbe>();
+                UnityEngine.Object.DontDestroyOnLoad(probe.gameObject);
+                LogAssert.Expect(LogType.Exception, new System.Text.RegularExpressions.Regex("earlier quitting callback"));
+                yield return new ExitPlayMode();
+                yield return null;
+
+                Assert.That(EarlierQuitCallback.Called, Is.True);
+                Assert.That(EarlierQuitCallback.CreatedSingleton, Is.False, "a callback running before FerryKit's must already see the quit flag");
+                Assert.That(QuitProbe.Destroyed, Is.True);
+                Assert.That(QuitProbe.CreatedDuringDestroy, Is.False, "an exception in an earlier callback must not leave the flag unset");
+            }
+            finally
+            {
+                Application.quitting -= EarlierQuitCallback.OnQuitting;
+                EditorSettings.enterPlayModeOptionsEnabled = optionsEnabled;
+                EditorSettings.enterPlayModeOptions = options;
+            }
+        }
+
         private static IEnumerator CheckQuitDuringTeardown(bool reloadScripts)
         {
             yield return new EnterPlayMode();
             if (reloadScripts)
             {
-                // Other packages in the host project may log errors while the domain reloads; this test checks only the quit flag.
+                // Other packages in the host project may log errors while the domain reloads; only that span ignores them.
+                // The test framework restores the setting after the reload, so it is turned off again before teardown is checked.
                 LogAssert.ignoreFailingMessages = true;
                 EditorUtility.RequestScriptReload();
                 yield return new WaitForDomainReload();
+                LogAssert.ignoreFailingMessages = false;
                 Assert.That(Application.isPlaying, Is.True);
             }
             QuitProbe.Reset();
@@ -235,6 +270,24 @@ namespace FerryKit.Core.Tests.Functional
     public sealed class TestMissingStaticSingleton : SingletonStatic<TestMissingStaticSingleton> { }
 
     public sealed class QuitProbeSingleton : SingletonDynamic<QuitProbeSingleton> { }
+
+    /// <summary>
+    /// A quitting callback subscribed before Play Mode that reads a singleton and then throws.
+    /// </summary>
+    public static class EarlierQuitCallback
+    {
+        public static bool Called;
+        public static bool CreatedSingleton;
+
+        public static void Reset() => Called = CreatedSingleton = false;
+
+        public static void OnQuitting()
+        {
+            Called = true;
+            CreatedSingleton = QuitProbeSingleton.Instance != null;
+            throw new InvalidOperationException("earlier quitting callback");
+        }
+    }
 
     /// <summary>
     /// Records, while Play Mode tears down, whether the quit flag was set and whether a singleton could still be created.

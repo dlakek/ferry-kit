@@ -130,6 +130,7 @@ namespace FerryKit
     {
         private static readonly List<Action> _resetters = new();
         private static bool _isQuitting;
+        private static bool _isQuitSubscribed;
 
         /// <summary>
         /// Set when the application starts quitting, before objects are destroyed, so that no singleton is created during teardown.
@@ -150,15 +151,36 @@ namespace FerryKit
             }
         }
 
-        // A script reload during Play Mode clears the event without running subsystem registration again.
-#if UNITY_EDITOR
-        [UnityEditor.InitializeOnLoadMethod]
-#endif
+        // Subscribes once per domain. Subscribing again would move the handler behind callbacks added since, which could then
+        // read a singleton before the flag is set. A domain reload clears both the event and this field.
         private static void SubscribeToQuit()
         {
-            Application.quitting -= MarkQuitting;
+            if (_isQuitSubscribed)
+                return;
+
+            _isQuitSubscribed = true;
             Application.quitting += MarkQuitting;
         }
+
+#if UNITY_EDITOR
+        // Runs after every domain reload, including a script reload during Play Mode, which subsystem registration does not repeat.
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void SubscribeInEditor()
+        {
+            SubscribeToQuit();
+            UnityEditor.EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        // Exiting Play Mode is announced before teardown and before any quitting callback, so an earlier callback that reads
+        // a singleton or throws cannot get ahead of the flag in the Editor.
+        private static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
+        {
+            if (state == UnityEditor.PlayModeStateChange.ExitingPlayMode)
+            {
+                MarkQuitting();
+            }
+        }
+#endif
 
         internal static void MarkQuitting() => _isQuitting = true;
 

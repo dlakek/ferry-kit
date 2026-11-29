@@ -314,6 +314,20 @@ namespace FerryKit.Core.Tests.Functional
         }
 
         [Test]
+        public void BackslashCollectionSeparators_KeepEscapesInOneElement()
+        {
+            // A backslash separator never splits in backslash mode, so a quoted cell is one element, decoded as a string cell is.
+            var policy = new CustomPolicy(arrSep: '\\', dictSep: '\\', escapeMode: QuoteEscapeMode.Backslash);
+            const string cell = "\"x\\\"y\\\\z\"";
+            var reader = new LineReader<CustomPolicy>(cell + "," + cell + ",\"k=a\\\"b\"", policy);
+            Assert.That(reader.ReadList<string>(), Is.EqualTo(new[] { "x\"y\\z" }));
+            Assert.That(reader.Read<string>(), Is.EqualTo("x\"y\\z"));
+            var dictionary = reader.ReadDictionary<string, string>();
+            Assert.That(dictionary.Count, Is.EqualTo(1));
+            Assert.That(dictionary["k"], Is.EqualTo("a\"b"));
+        }
+
+        [Test]
         public void BackslashQuotedCollectionCells_HonorEscapesInEveryElement()
         {
             var policy = new CustomPolicy(escapeMode: QuoteEscapeMode.Backslash);
