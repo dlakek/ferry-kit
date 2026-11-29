@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-29
+
 ### Added
 
 - Added player tests that compare integer, float, and enum number parsing with the BCL and quote-aware searching with the previous search implementations on the runtime under test, and Stopwatch probes for the parser hot paths that run in Play Mode and in IL2CPP Players.
@@ -152,6 +154,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `BitArrayIdPool` capacity range validation.
 - Fixed enum parsing behavior and compatibility issues in `TextParser`.
 
+[0.3.2]: https://github.com/dlakek/ferry-kit/releases/tag/v0.3.2
 [0.3.1]: https://github.com/dlakek/ferry-kit/releases/tag/v0.3.1
 [0.3.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.3.0
 [0.2.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.2.0
