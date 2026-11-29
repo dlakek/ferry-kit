@@ -10,8 +10,9 @@ namespace FerryKit.Core
     // result would differ from it in the last bit for a few inputs, such as 0.31003.
     public static partial class ParseHelper
     {
-        // 19 decimal digits always fit in a ulong.
+        // 19 decimal digits always fit in a ulong; with a sign and a decimal point, longer text cannot be accepted.
         private const int _maxFastDigits = 19;
+        private const int _maxFastLength = _maxFastDigits + 2;
 
         // A mantissa and a power of ten that are both exact in binary32 make the binary64 quotient, rounded again to binary32,
         // the correctly rounded float (Clinger's fast path; double rounding is harmless because 53 >= 2 * 24 + 2).
@@ -70,6 +71,10 @@ namespace FerryKit.Core
             mantissa = 0;
             scale = 0;
             negative = false;
+            // Rejecting long text before the scan keeps it from being read twice, here and by the BCL.
+            if (span.Length > _maxFastLength)
+                return false;
+
             fixed (char* start = span)
             {
                 char* current = start;

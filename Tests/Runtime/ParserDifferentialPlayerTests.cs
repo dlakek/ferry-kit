@@ -115,19 +115,22 @@ namespace FerryKit.Tests
                 var span = text.AsSpan();
                 bool floatParsed = span.TryToFloat(out float floatValue);
                 bool floatExpected = float.TryParse(text, _floatStyles, _invariant, out float floatBcl);
-                if (floatParsed != floatExpected || BitConverter.SingleToInt32Bits(floatValue) != BitConverter.SingleToInt32Bits(floatBcl))
+                if (floatParsed != floatExpected || !SameBits(floatValue, floatBcl))
                     Record(_floatExamples, ref _floatCount, $"'{Escape(text)}' expected={floatExpected}:{floatBcl:R} actual={floatParsed}:{floatValue:R}");
+                else if (floatExpected && !SameBits(span.ToFloat(), floatBcl))
+                    Record(_floatExamples, ref _floatCount, $"ToFloat '{Escape(text)}' expected={floatBcl:R} actual={span.ToFloat():R}");
 
                 bool doubleParsed = span.TryToDouble(out double doubleValue);
                 bool doubleExpected = double.TryParse(text, _floatStyles, _invariant, out double doubleBcl);
-                if (doubleParsed != doubleExpected || BitConverter.DoubleToInt64Bits(doubleValue) != BitConverter.DoubleToInt64Bits(doubleBcl))
+                if (doubleParsed != doubleExpected || !SameBits(doubleValue, doubleBcl))
                     Record(_doubleExamples, ref _doubleCount, $"'{Escape(text)}' expected={doubleExpected}:{doubleBcl:R} actual={doubleParsed}:{doubleValue:R}");
-
-                if (floatExpected && span.ToFloat() != floatBcl && !float.IsNaN(floatBcl) && floatParsed == floatExpected && floatValue == floatBcl)
-                    Record(_floatExamples, ref _floatCount, $"ToFloat '{Escape(text)}'");
-                if (doubleExpected && span.ToDouble() != doubleBcl && !double.IsNaN(doubleBcl) && doubleParsed == doubleExpected && doubleValue == doubleBcl)
-                    Record(_doubleExamples, ref _doubleCount, $"ToDouble '{Escape(text)}'");
+                else if (doubleExpected && !SameBits(span.ToDouble(), doubleBcl))
+                    Record(_doubleExamples, ref _doubleCount, $"ToDouble '{Escape(text)}' expected={doubleBcl:R} actual={span.ToDouble():R}");
             }
+
+            // Bit comparison tells signed zeros and NaN payloads apart, which value comparison does not.
+            private static bool SameBits(float actual, float expected) => BitConverter.SingleToInt32Bits(actual) == BitConverter.SingleToInt32Bits(expected);
+            private static bool SameBits(double actual, double expected) => BitConverter.DoubleToInt64Bits(actual) == BitConverter.DoubleToInt64Bits(expected);
 
             public void AssertNone()
             {
@@ -147,16 +150,9 @@ namespace FerryKit.Tests
         [Test]
         public void UnquotedSearch_MatchesReferenceForEveryModeAndSeparator()
         {
-            char[] alphabet = { 'a', ',', ';', '|', '=', '"', '\\', ' ', '\n' };
             char[] separators = { ',', ';', '|', '=', '\n', 'a', '"', '\\' };
-            var random = new Random(1129);
-            var buffer = new char[24];
-            for (int sample = 0; sample < 50_000; ++sample)
+            foreach (string text in SearchCases())
             {
-                int length = random.Next(0, buffer.Length + 1);
-                for (int i = 0; i < length; ++i)
-                    buffer[i] = alphabet[random.Next(alphabet.Length)];
-                string text = new(buffer, 0, length);
                 foreach (QuoteEscapeMode mode in Enum.GetValues(typeof(QuoteEscapeMode)))
                 {
                     foreach (char separator in separators)
@@ -183,6 +179,36 @@ namespace FerryKit.Tests
             }
         }
 
+        private static IEnumerable<string> SearchCases()
+        {
+            // Quoted sections around the length where the char-by-char scan hands over to the search,
+            // with an escape, a doubled quote, or the end of the text at the boundary.
+            for (int length = 0; length <= 70; ++length)
+            {
+                string content = new('a', length);
+                yield return "\"" + content + "\",b";
+                yield return "\"" + content + "\\\",\",b";
+                yield return "\"" + content + "\"\",\",b";
+                yield return "\"" + content + "\\";
+                yield return "\"" + content;
+            }
+
+            char[] alphabet = { 'a', ',', ';', '|', '=', '"', '\\', ' ', '\n' };
+            // Rare quotes make long quoted sections.
+            char[] sparseAlphabet = { 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', ',', ';', '"', '\\', '\\' };
+            var random = new Random(1129);
+            var buffer = new char[160];
+            for (int sample = 0; sample < 60_000; ++sample)
+            {
+                bool sparse = sample % 6 == 0;
+                char[] chars = sparse ? sparseAlphabet : alphabet;
+                int length = random.Next(0, sparse ? buffer.Length + 1 : 25);
+                for (int i = 0; i < length; ++i)
+                    buffer[i] = chars[random.Next(chars.Length)];
+                yield return new string(buffer, 0, length);
+            }
+        }
+
         private static IEnumerable<string> IntegerCases()
         {
             string[] fixedCases =
@@ -196,6 +222,10 @@ namespace FerryKit.Tests
             };
             foreach (string text in fixedCases)
                 yield return text;
+
+            // Text longer than any fast-path input still reaches the BCL.
+            yield return new string('0', 4096) + "42";
+            yield return "-" + new string('0', 4096) + "42";
 
             for (int length = 1; length <= 21; ++length)
             {

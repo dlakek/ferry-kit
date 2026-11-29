@@ -116,6 +116,31 @@ namespace FerryKit.Tests
         }
 
         [Test, Explicit("Run explicitly when collecting parser performance measurements.")]
+        public void LongCells()
+        {
+            ReadOnlyMemory<char> paddedInt = (new string('0', 4096) + "42").AsMemory();
+            ReadOnlyMemory<char> unquotedLine = (new string('x', 4096) + "\n3").AsMemory();
+            ReadOnlyMemory<char> backslashLine = ("\"" + new string('x', 4096) + "\"\n3").AsMemory();
+            ReadOnlyMemory<char> quotedList = "\"a;b\";\"c;d\";\"e;f\";\"g;h\"".AsMemory();
+
+            Run("int 4096 leading zeros", () => paddedInt.Span.TryToInt(out int value) ? value : -1, 20_000);
+            foreach (int length in new[] { 8, 16, 24, 32, 48, 64, 128, 4096 })
+            {
+                ReadOnlyMemory<char> quotedLine = ("1,\"" + new string('x', length) + "\",2\n3").AsMemory();
+                Run($"line with {length}-char quoted field", () => quotedLine.Span.IndexOfUnquoted('\n', QuoteEscapeMode.Csv), length > 128 ? 20_000 : 1_000_000);
+            }
+            Run("line with 4096 unquoted chars", () => unquotedLine.Span.IndexOfUnquoted('\n', QuoteEscapeMode.Csv), 20_000);
+            Run("backslash line with 4096-char quoted field", () => backslashLine.Span.IndexOfUnquoted('\n', QuoteEscapeMode.Backslash), 20_000);
+            Run("split 4 quoted elements", () =>
+            {
+                int sum = 0;
+                foreach (var token in quotedList.Span.SplitUnquoted(';', QuoteEscapeMode.Csv))
+                    sum += token.Length;
+                return sum;
+            });
+        }
+
+        [Test, Explicit("Run explicitly when collecting parser performance measurements.")]
         public void Tables()
         {
             string numericTable = CreateNumericTable(4096);

@@ -30,6 +30,10 @@ namespace FerryKit.Core
         private static readonly bool _scalarSearch = !Vector.IsHardwareAccelerated;
         private static readonly int _scalarCountMaxLength = _scalarSearch ? int.MaxValue : 64;
 
+        // In Csv and None modes the scalar scans read this many characters of a quoted section before IndexOf takes over,
+        // which finds the closing quote of a long section about twice as fast on Mono; a shorter section is cheaper to read.
+        private const int _scalarQuotedSectionLength = 32;
+
         [MethodImpl(Opt.Inline)]
         public static UnquotedSplitter SplitUnquoted(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode = QuoteEscapeMode.None)
             => new(span, separator, escapeMode);
@@ -199,8 +203,7 @@ namespace FerryKit.Core
             if (span.IsEmpty)
                 return 0;
 
-            // Same transitions as IndexOfUnquotedScalar; skipping each quoted section also covers CSV doubled quotes.
-            bool skipEscapedChar = escapeMode == QuoteEscapeMode.Backslash;
+            // Same transitions as IndexOfUnquotedScalar.
             int count = 1;
             fixed (char* start = span)
             {
@@ -213,16 +216,10 @@ namespace FerryKit.Core
                         // A trailing separator does not start another token.
                         if (current + 1 < end)
                             ++count;
-
-                        continue;
                     }
-                    if (value != '"')
-                        continue;
-
-                    while (++current < end && (value = *current) != '"')
+                    else if (value == '"')
                     {
-                        if (skipEscapedChar && value == '\\')
-                            ++current;
+                        current = SkipQuotedSection(current, end, escapeMode);
                     }
                 }
             }
@@ -236,7 +233,6 @@ namespace FerryKit.Core
         /// </summary>
         private static unsafe int IndexOfUnquotedScalar(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
         {
-            bool skipEscapedChar = escapeMode == QuoteEscapeMode.Backslash;
             fixed (char* start = span)
             {
                 char* end = start + span.Length;
@@ -246,18 +242,59 @@ namespace FerryKit.Core
                     if (value == separator)
                         return (int)(current - start);
 
-                    if (value != '"')
-                        continue;
-
-                    // Skip the quoted section up to its closing quote.
-                    while (++current < end && (value = *current) != '"')
-                    {
-                        if (skipEscapedChar && value == '\\')
-                            ++current;
-                    }
+                    if (value == '"')
+                        current = SkipQuotedSection(current, end, escapeMode);
                 }
             }
             return -1;
+        }
+
+        /// <summary>
+        /// Returns the quote that closes the section opened at <paramref name="quote"/>, or a position at or past
+        /// <paramref name="end"/> when the section is unterminated. A CSV doubled quote closes the section and opens
+        /// another, which leaves the same state as an escaped quote.
+        /// </summary>
+        [MethodImpl(Opt.Inline)]
+        private static unsafe char* SkipQuotedSection(char* quote, char* end, QuoteEscapeMode escapeMode)
+        {
+            char* current = quote;
+            if (escapeMode == QuoteEscapeMode.Backslash)
+            {
+                // The char loop also beats IndexOfAny('"', '\\') over long sections, so it runs to the closing quote.
+                // The inner loop only advances and the escape is skipped outside it: a conditional step inside it
+                // becomes a conditional move in IL2CPP's C++ build, which makes every step wait for the previous load.
+                while (true)
+                {
+                    while (++current < end)
+                    {
+                        char value = *current;
+                        if (value == '"')
+                            return current;
+
+                        if (value == '\\')
+                            break;
+                    }
+                    if (current >= end)
+                        return current;
+
+                    ++current;
+                }
+            }
+            char* limit = end - quote > _scalarQuotedSectionLength ? quote + _scalarQuotedSectionLength : end;
+            while (++current < limit)
+            {
+                if (*current == '"')
+                    return current;
+            }
+            return limit == end ? end : IndexOfQuote(current, end);
+        }
+
+        // Kept out of line so that the scalar loops stay small.
+        [MethodImpl(Opt.NoInline)]
+        private static unsafe char* IndexOfQuote(char* current, char* end)
+        {
+            int index = new ReadOnlySpan<char>(current, (int)(end - current)).IndexOf('"');
+            return index == -1 ? end : current + index;
         }
 
         private static int CountUnquotedTokensBySearch(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
