@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-29
+
 ### Added
 
 - Added `ParseHelper.ToStr(QuoteEscapeMode)` for unescaping quoted text with an explicit escape mode.
@@ -137,6 +139,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fixed `BitArrayIdPool` capacity range validation.
 - Fixed enum parsing behavior and compatibility issues in `TextParser`.
 
+[0.3.1]: https://github.com/dlakek/ferry-kit/releases/tag/v0.3.1
 [0.3.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.3.0
 [0.2.0]: https://github.com/dlakek/ferry-kit/releases/tag/v0.2.0
 [0.1.1]: https://github.com/dlakek/ferry-kit/releases/tag/v0.1.1
