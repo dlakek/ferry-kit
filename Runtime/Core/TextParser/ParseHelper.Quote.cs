@@ -19,25 +19,35 @@ namespace FerryKit.Core
     }
 
     // Quote-aware scanning: separator search, column boundaries, splitting, counting, and unescaping.
+    // Backslash-mode collection cells are rewritten in ParseHelper.Backslash.cs.
     public static partial class ParseHelper
     {
         private const int _stackallocUnescapeLimit = 512;
 
         // Vector-accelerated runtimes such as CoreCLR search long cells faster with IndexOfAny, while Mono and IL2CPP
-        // scan cells of any length faster with the scalar loop. Short cells favor the scalar loop on every runtime.
-        private static readonly int _scalarCountMaxLength = Vector.IsHardwareAccelerated ? 64 : int.MaxValue;
+        // scan text of any length faster with a scalar loop, which also avoids a search call per token.
+        // Short cells favor the scalar count on every runtime.
+        private static readonly bool _scalarSearch = !Vector.IsHardwareAccelerated;
+        private static readonly int _scalarCountMaxLength = _scalarSearch ? int.MaxValue : 64;
 
         [MethodImpl(Opt.Inline)]
         public static UnquotedSplitter SplitUnquoted(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode = QuoteEscapeMode.None)
             => new(span, separator, escapeMode);
 
         [MethodImpl(Opt.Inline)]
-        public static int IndexOfUnquoted(this ReadOnlySpan<char> span, char value, QuoteEscapeMode escapeMode = QuoteEscapeMode.None) => escapeMode switch
+        public static int IndexOfUnquoted(this ReadOnlySpan<char> span, char value, QuoteEscapeMode escapeMode = QuoteEscapeMode.None)
         {
-            QuoteEscapeMode.Csv => span.IndexOfUnquotedCsv(value),
-            QuoteEscapeMode.Backslash => span.IndexOfUnquotedBackslash(value),
-            _ => span.IndexOfUnquotedNoEscape(value),
-        };
+            // Quote and backslash separators keep the search-based rules.
+            if (_scalarSearch && value != '"' && value != '\\')
+                return span.IndexOfUnquotedScalar(value, escapeMode);
+
+            return escapeMode switch
+            {
+                QuoteEscapeMode.Csv => span.IndexOfUnquotedCsv(value),
+                QuoteEscapeMode.Backslash => span.IndexOfUnquotedBackslash(value),
+                _ => span.IndexOfUnquotedNoEscape(value),
+            };
+        }
 
         /// <summary>
         /// Finds the first unquoted <paramref name="value"/> at or after <paramref name="startIndex"/>.
@@ -189,37 +199,65 @@ namespace FerryKit.Core
             if (span.IsEmpty)
                 return 0;
 
-            // Toggling on every quote also covers CSV doubled quotes, which leave the state unchanged.
+            // Same transitions as IndexOfUnquotedScalar; skipping each quoted section also covers CSV doubled quotes.
             bool skipEscapedChar = escapeMode == QuoteEscapeMode.Backslash;
-            bool inQuotes = false;
-            int separatorCount = 0;
+            int count = 1;
             fixed (char* start = span)
             {
                 char* end = start + span.Length;
-                char* lastSeparator = null;
                 for (char* current = start; current < end; ++current)
                 {
                     char value = *current;
-                    if (value == '"')
+                    if (value == separator)
                     {
-                        inQuotes = !inQuotes;
+                        // A trailing separator does not start another token.
+                        if (current + 1 < end)
+                            ++count;
+
+                        continue;
                     }
-                    else if (!inQuotes)
+                    if (value != '"')
+                        continue;
+
+                    while (++current < end && (value = *current) != '"')
                     {
-                        if (value == separator)
-                        {
-                            ++separatorCount;
-                            lastSeparator = current;
-                        }
-                    }
-                    else if (skipEscapedChar && value == '\\')
-                    {
-                        ++current;
+                        if (skipEscapedChar && value == '\\')
+                            ++current;
                     }
                 }
-                // A trailing separator does not start another token.
-                return lastSeparator == end - 1 ? separatorCount : separatorCount + 1;
             }
+            return count;
+        }
+
+        /// <summary>
+        /// Finds the first unquoted <paramref name="separator"/> with the state transitions of <see cref="CountUnquotedTokens"/>:
+        /// a quote opens a section that the next quote closes, which also covers CSV doubled quotes, and in backslash mode
+        /// a backslash inside a section escapes the next character. The separator must not be a quote or a backslash.
+        /// </summary>
+        private static unsafe int IndexOfUnquotedScalar(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
+        {
+            bool skipEscapedChar = escapeMode == QuoteEscapeMode.Backslash;
+            fixed (char* start = span)
+            {
+                char* end = start + span.Length;
+                for (char* current = start; current < end; ++current)
+                {
+                    char value = *current;
+                    if (value == separator)
+                        return (int)(current - start);
+
+                    if (value != '"')
+                        continue;
+
+                    // Skip the quoted section up to its closing quote.
+                    while (++current < end && (value = *current) != '"')
+                    {
+                        if (skipEscapedChar && value == '\\')
+                            ++current;
+                    }
+                }
+            }
+            return -1;
         }
 
         private static int CountUnquotedTokensBySearch(this ReadOnlySpan<char> span, char separator, QuoteEscapeMode escapeMode)
@@ -445,148 +483,6 @@ namespace FerryKit.Core
                 destination[written++] = value;
             }
             return written;
-        }
-
-        // Backslash-mode collection cells. Inside a quoted backslash-mode cell every quote is escaped, so its elements carry
-        // no quotes of their own. Such content is rewritten for the regular collection parsers: separators are found with escapes
-        // honored everywhere, and each element that holds an escape is trimmed and wrapped in quotes, which keeps the escape
-        // until the parser unescapes the element value. Elements without escapes are copied unchanged.
-
-        internal readonly struct BackslashElementParser<T, P> : IParser<T, P> where P : struct, IParsePolicy
-        {
-            public T Parse(ReadOnlySpan<char> span, P policy)
-                => TryParse(span, policy, out T result) ? result : ThrowConversionFailed<T>(span);
-
-            public bool TryParse(ReadOnlySpan<char> span, P policy, out T result)
-                => span.IsSingleQuotedSection(QuoteEscapeMode.Backslash)
-                    ? span[1..^1].TryDecodeBackslashes(policy, out result)
-                    : span.TryToImpl(policy, out result);
-        }
-
-        internal static BackslashCollectionCell RewriteBackslashElements(this ReadOnlySpan<char> content, char separator)
-            => new(content, separator, hasSeparator: true, default, hasPairs: false);
-
-        internal static BackslashCollectionCell RewriteBackslashPairs(this ReadOnlySpan<char> content, char separator, char pairSeparator)
-            => new(content, separator, hasSeparator: true, pairSeparator, hasPairs: true);
-
-        internal static BackslashCollectionCell RewriteBackslashPair(this ReadOnlySpan<char> content, char pairSeparator)
-            => new(content, default, hasSeparator: false, pairSeparator, hasPairs: true);
-
-        /// <summary>
-        /// Writes the rewritten content and returns its length, which never exceeds twice the content length:
-        /// every wrapped part adds two quotes and holds at least one two-character escape.
-        /// </summary>
-        internal static int WriteBackslashCollection(this ReadOnlySpan<char> content, char separator, bool hasSeparator, char pairSeparator, bool hasPairs, Span<char> destination)
-        {
-            int written = 0;
-            while (true)
-            {
-                int end = hasSeparator ? content.IndexOfEscapedSeparator(separator) : -1;
-                var element = end == -1 ? content : content[..end];
-                written += hasPairs
-                    ? element.WriteBackslashPair(pairSeparator, destination[written..])
-                    : element.WriteBackslashElement(destination[written..]);
-                if (end == -1)
-                    return written;
-
-                destination[written++] = separator;
-                content = content[(end + 1)..];
-            }
-        }
-
-        private static int WriteBackslashPair(this ReadOnlySpan<char> element, char pairSeparator, Span<char> destination)
-        {
-            // Like the pair parser, only the first separator splits; the value keeps any later one.
-            int split = element.IndexOfEscapedSeparator(pairSeparator);
-            if (split == -1)
-                return element.WriteBackslashElement(destination);
-
-            int written = element[..split].WriteBackslashElement(destination);
-            destination[written++] = pairSeparator;
-            return written + element[(split + 1)..].WriteBackslashElement(destination[written..]);
-        }
-
-        private static int WriteBackslashElement(this ReadOnlySpan<char> element, Span<char> destination)
-        {
-            if (element.IndexOf('\\') == -1)
-            {
-                element.CopyTo(destination);
-                return element.Length;
-            }
-            // Trim as the string parser would, but keep trailing whitespace that an escape protects.
-            var trimmed = element.TrimStart();
-            int length = trimmed.Length;
-            while (length > 0 && char.IsWhiteSpace(trimmed[length - 1]) && !trimmed.IsEscapedAt(length - 1))
-            {
-                --length;
-            }
-            destination[0] = '"';
-            trimmed[..length].CopyTo(destination[1..]);
-            destination[length + 1] = '"';
-            return length + 2;
-        }
-
-        /// <summary>
-        /// Finds the first <paramref name="separator"/> that no backslash escapes, honoring escapes everywhere.
-        /// </summary>
-        private static int IndexOfEscapedSeparator(this ReadOnlySpan<char> span, char separator)
-        {
-            // As in IndexOfUnquoted, a backslash separator never splits in backslash mode; each backslash stays an escape.
-            if (separator == '\\')
-                return -1;
-
-            for (int i = 0; i < span.Length; ++i)
-            {
-                char value = span[i];
-                if (value == separator)
-                    return i;
-
-                if (value == '\\')
-                {
-                    ++i;
-                }
-            }
-            return -1;
-        }
-
-        /// <summary>
-        /// A character is escaped when an odd run of backslashes precedes it.
-        /// </summary>
-        private static bool IsEscapedAt(this ReadOnlySpan<char> span, int index)
-        {
-            int backslashes = 0;
-            for (int i = index - 1; i >= 0 && span[i] == '\\'; --i)
-            {
-                ++backslashes;
-            }
-            return (backslashes & 1) == 1;
-        }
-    }
-
-    /// <summary>
-    /// A quoted backslash-mode collection cell rewritten into a pooled buffer for the regular collection parsers.
-    /// Dispose returns the buffer to the pool.
-    /// </summary>
-    internal ref struct BackslashCollectionCell
-    {
-        private char[] _rented;
-
-        public ReadOnlySpan<char> Span { get; }
-
-        public BackslashCollectionCell(ReadOnlySpan<char> content, char separator, bool hasSeparator, char pairSeparator, bool hasPairs)
-        {
-            _rented = ArrayPool<char>.Shared.Rent(content.Length * 2 + 2);
-            int length = content.WriteBackslashCollection(separator, hasSeparator, pairSeparator, hasPairs, _rented);
-            Span = new ReadOnlySpan<char>(_rented, 0, length);
-        }
-
-        public void Dispose()
-        {
-            if (_rented == null)
-                return;
-
-            ArrayPool<char>.Shared.Return(_rented);
-            _rented = null;
         }
     }
 }

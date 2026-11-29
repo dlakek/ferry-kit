@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added player tests that compare integer, float, and enum number parsing with the BCL and quote-aware searching with the previous search implementations on the runtime under test, and Stopwatch probes for the parser hot paths that run in Play Mode and in IL2CPP Players.
+
+### Changed
+
+- Integer conversions parse plain decimal text, an optional sign and up to 19 digits within the type's range, without the BCL, and pass everything else to it, such as whitespace, out-of-range values, or a negative sign for an unsigned type, so results and exceptions are unchanged. This covers the integer `ToX` and `TryToX` helpers, `To<T>` and `TryTo<T>`, collection and fixed-array elements, and numeric enum text. Integer cells parse about 40% faster on Mono and 35% faster on IL2CPP; text that falls back to the BCL, such as `" 42"`, costs a few nanoseconds more.
+- Float conversions parse plain decimals with at most 8 fractional digits and a significand of at most 2^24 with one correctly rounded division of exact operands, which gives the same float as the BCL. Float cells parse about 50% faster on Mono and IL2CPP; text that falls back to the BCL, such as `1.5e3`, costs a few nanoseconds more. Doubles keep the BCL because Mono's double parsing is not always correctly rounded, so a correctly rounded fast path would change the last bit of a few values, such as `0.31003`.
+- On runtimes without hardware-accelerated `Vector` operations, such as Mono and IL2CPP, `IndexOfUnquoted` finds a separator other than a quote or backslash with a scalar loop instead of calling `IndexOfAny` for each token, like the element count already did. Column, element, pair, line, fixed-array, and enum-flag splitting use it; the closing quote of a column that starts with a quote is still searched, and vector-accelerated runtimes such as CoreCLR keep the vectorized search. Searching a CSV line with a quoted column is about 30% faster on Mono and IL2CPP, and a row of 32 empty cells reads about 23% faster on Mono.
+- `TryTo<T>` caches whether `T` is an enum instead of calling `Type.IsEnum`, enum parsing no longer scans the text for whitespace before splitting flags, and ordinal enum name lookups compare characters directly. Enum cells parse 30 to 55% faster on Mono and IL2CPP.
+- Enum value lookups sort the value bits themselves instead of relying on the order of `Enum.GetValues`.
+- Reorganized internals without changing behavior: backslash-mode collection rewriting moved from `ParseHelper.Quote.cs` to `ParseHelper.Backslash.cs`, and `BitArrayIdPool.ReleaseId` checks the ID against a precomputed last ID.
+
 ## [0.3.1] - 2026-11-29
 
 ### Added
