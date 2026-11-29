@@ -40,7 +40,7 @@ namespace FerryKit.Core
             if (typeof(T) == typeof(sbyte)) return TryCast(span.TryToSByte(out sbyte vSByte), vSByte, out result);
             if (typeof(T) == typeof(ulong)) return TryCast(span.TryToULong(out ulong vULong), vULong, out result);
             if (typeof(T) == typeof(DateTime)) return TryCast(span.TryToDateTime(out var vDateTime), vDateTime, out result);
-            if (typeof(T).IsEnum) return span.TryToEnumImpl(policy, out result);
+            if (TypeTraits<T>.IsEnum) return span.TryToEnumImpl(policy, out result);
 
             return Fail(out result);
         }
@@ -64,8 +64,9 @@ namespace FerryKit.Core
 
         private static bool TryToEnumImpl<T, P>(this ReadOnlySpan<char> span, P policy, out T result) where P : struct, IParsePolicy
         {
+            // Whitespace-only text fails below as an empty token, so only empty text needs an early exit.
             result = default;
-            if (span.IsWhiteSpace())
+            if (span.IsEmpty)
                 return false;
 
             // A manual loop keeps this short-token hot path cheaper than an enumerator on Mono.
@@ -269,6 +270,13 @@ namespace FerryKit.Core
         }
 
         // Shared helpers.
+
+        // Type.IsEnum is a runtime call on Mono and IL2CPP; the cached flag is a static readonly field per instantiation.
+        private static class TypeTraits<T>
+        {
+            public static readonly bool IsEnum = typeof(T).IsEnum;
+        }
+
         [MethodImpl(Opt.Inline)]
         private static bool TryCast<TSource, T>(bool success, TSource value, out T result)
         {

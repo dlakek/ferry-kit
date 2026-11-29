@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace FerryKit.Core
@@ -13,8 +12,6 @@ namespace FerryKit.Core
     {
         private const int _linearValueThreshold = 16;
         private const int _binaryValueThreshold = 64;
-
-        private static readonly IFormatProvider _format = CultureInfo.InvariantCulture;
 
         [MethodImpl(Opt.Inline)] public static int Count<T>() where T : struct, Enum => ValueCache<T>.Count;
         [MethodImpl(Opt.Inline)] public static ReadOnlySpan<T> GetValues<T>() where T : struct, Enum => new(ValueCache<T>.Values);
@@ -249,26 +246,27 @@ namespace FerryKit.Core
                 {
                     result[i] = ToUInt64BitsUnchecked(values[i]);
                 }
+                // Binary search needs ascending bits; sorting here keeps it independent of the runtime's GetValues order.
+                Array.Sort(result);
                 return result;
             }
         }
 
+        // Numeric names parse like ParseHelper integers (invariant NumberStyles.Integer), including its plain-decimal fast path.
         private static class NumericCache<T>
         {
-            private const NumberStyles _style = NumberStyles.Integer;
-
             private static readonly TypeCode _underlyingTypeCode = Type.GetTypeCode(Enum.GetUnderlyingType(typeof(T)));
 
             public static bool TryParse(ReadOnlySpan<char> str, out T result) => _underlyingTypeCode switch
             {
-                TypeCode.SByte => TryLookup(sbyte.TryParse(str, _style, _format, out sbyte value), value, out result),
-                TypeCode.Byte => TryLookup(byte.TryParse(str, _style, _format, out byte value), value, out result),
-                TypeCode.Int16 => TryLookup(short.TryParse(str, _style, _format, out short value), value, out result),
-                TypeCode.UInt16 => TryLookup(ushort.TryParse(str, _style, _format, out ushort value), value, out result),
-                TypeCode.Int32 => TryLookup(int.TryParse(str, _style, _format, out int value), value, out result),
-                TypeCode.UInt32 => TryLookup(uint.TryParse(str, _style, _format, out uint value), value, out result),
-                TypeCode.Int64 => TryLookup(long.TryParse(str, _style, _format, out long value), value, out result),
-                TypeCode.UInt64 => TryLookup(ulong.TryParse(str, _style, _format, out ulong value), value, out result),
+                TypeCode.SByte => TryLookup(str.TryToSByte(out sbyte value), value, out result),
+                TypeCode.Byte => TryLookup(str.TryToByte(out byte value), value, out result),
+                TypeCode.Int16 => TryLookup(str.TryToShort(out short value), value, out result),
+                TypeCode.UInt16 => TryLookup(str.TryToUShort(out ushort value), value, out result),
+                TypeCode.Int32 => TryLookup(str.TryToInt(out int value), value, out result),
+                TypeCode.UInt32 => TryLookup(str.TryToUInt(out uint value), value, out result),
+                TypeCode.Int64 => TryLookup(str.TryToLong(out long value), value, out result),
+                TypeCode.UInt64 => TryLookup(str.TryToULong(out ulong value), value, out result),
                 _ => Fail(out result)
             };
 
@@ -292,11 +290,6 @@ namespace FerryKit.Core
         private static class Compare<TMode>
         {
             public static readonly StringComparer Comparer = typeof(TMode) == typeof(IgnoreCaseMode) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-            public static StringComparison Comparison
-            {
-                [MethodImpl(Opt.Inline)]
-                get => typeof(TMode) == typeof(IgnoreCaseMode) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            }
         }
 
         private static class StringCache<T, TMode> where T : struct, Enum
@@ -331,14 +324,23 @@ namespace FerryKit.Core
                     : BinarySearch(key, out result);
             }
 
+            // Ordinal lookups compare characters directly instead of dispatching on a StringComparison;
+            // the mode test folds away because TMode is a struct.
             [MethodImpl(Opt.Inline)]
             private static bool LinearSearch(ReadOnlySpan<char> key, out T result)
             {
-                var comp = Compare<TMode>.Comparison;
                 var names = NameCache<T>.Values;
                 for (int i = 0; i < names.Length; ++i)
                 {
-                    if (names[i].Length == key.Length && key.Equals(names[i], comp))
+                    string name = names[i];
+                    if (name.Length != key.Length)
+                        continue;
+
+                    // Enum names are never empty, so a key of the same length has a first character to compare before the whole name.
+                    bool equals = typeof(TMode) == typeof(OrdinalMode)
+                        ? name[0] == key[0] && key.SequenceEqual(name.AsSpan())
+                        : key.Equals(name, StringComparison.OrdinalIgnoreCase);
+                    if (equals)
                     {
                         result = ValueCache<T>.Values[i];
                         return true;
@@ -351,7 +353,6 @@ namespace FerryKit.Core
             [MethodImpl(Opt.Inline)]
             private static bool BinarySearch(ReadOnlySpan<char> key, out T result)
             {
-                var comp = Compare<TMode>.Comparison;
                 var names = NameCache<T>.Values;
                 var indices = _indices;
                 int found = -1;
@@ -361,7 +362,9 @@ namespace FerryKit.Core
                 {
                     int middle = low + ((high - low) >> 1);
                     int index = indices[middle];
-                    int compare = key.CompareTo(names[index].AsSpan(), comp);
+                    int compare = typeof(TMode) == typeof(OrdinalMode)
+                        ? key.SequenceCompareTo(names[index].AsSpan())
+                        : key.CompareTo(names[index].AsSpan(), StringComparison.OrdinalIgnoreCase);
                     if (compare > 0)
                     {
                         low = middle + 1;
@@ -370,7 +373,7 @@ namespace FerryKit.Core
                     {
                         high = middle - 1;
                     }
-                    else if (comp == StringComparison.OrdinalIgnoreCase)
+                    else if (typeof(TMode) == typeof(IgnoreCaseMode))
                     {
                         found = index;
                         high = middle - 1;

@@ -127,6 +127,7 @@ namespace FerryKit.Core
 
         private readonly TOp _op = default;
         private readonly T _startId;
+        private readonly T _lastId;
         private readonly int _capacity;
         private readonly ulong[] _usedWords;
 
@@ -145,6 +146,7 @@ namespace FerryKit.Core
                 throw new ArgumentException("capacity exceeds the available ID range from startId.");
 
             _startId = startId;
+            _lastId = _op.Add(startId, _op.FromInt(capacity - 1));
             _capacity = capacity;
             _usedWords = new ulong[(int)(((uint)capacity + _wordMask) >> _wordShift)]; // uint math keeps int.MaxValue in range.
             _availableCount = capacity;
@@ -172,14 +174,10 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)]
         public void ReleaseId(T id)
         {
-            if (_op.LT(id, _startId))
+            if (_op.LT(id, _startId) || _op.GT(id, _lastId))
                 ThrowOutOfBounds(id, _startId, _capacity);
 
-            T offset = _op.Sub(id, _startId);
-            if (_op.GTE(offset, _op.FromInt(_capacity)))
-                ThrowOutOfBounds(id, _startId, _capacity);
-
-            int idx = _op.ToInt(offset);
+            int idx = _op.ToInt(_op.Sub(id, _startId));
             ref ulong word = ref _usedWords[idx >> _wordShift];
             ulong bit = 1UL << idx;
             if ((word & bit) == 0)
