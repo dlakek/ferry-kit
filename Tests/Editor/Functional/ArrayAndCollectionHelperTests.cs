@@ -51,6 +51,58 @@ namespace FerryKit.Core.Tests.Functional
             Assert.Throws<ArgumentNullException>(() => ArrayHelper.FindAll(Array.Empty<int>(), null));
         }
 
+        [Test]
+        public void ArrayFindAll_HandlesSparseAndDenseMatchesBeyondTheInitialBuffer()
+        {
+            var sparse = new string[10_000];
+            sparse[0] = "first";
+            sparse[^1] = "last";
+            Assert.That(ArrayHelper.FindAll(sparse, static x => x != null), Is.EqualTo(new[] { "first", "last" }));
+
+            int[] dense = Enumerable.Range(0, 1_000).ToArray();
+            Assert.That(ArrayHelper.FindAll(dense, static x => x % 3 == 0), Is.EqualTo(Array.FindAll(dense, static x => x % 3 == 0)));
+            Assert.That(ArrayHelper.FindAll(dense, static _ => true), Is.EqualTo(dense));
+
+            int[] large = Enumerable.Range(0, 1_500_000).ToArray();
+            Assert.That(ArrayHelper.FindAll(large, static _ => true), Is.EqualTo(large));
+            int[] halfMatched = Enumerable.Range(0, 200_000).ToArray();
+            Assert.That(ArrayHelper.FindAll(halfMatched, static x => x % 2 == 1), Is.EqualTo(Array.FindAll(halfMatched, static x => x % 2 == 1)));
+        }
+
+        [Test]
+        public void ArrayFindAll_SnapshotsMatchesBeforeLaterPredicateCalls()
+        {
+            var source = Enumerable.Range(0, 150_000).ToArray();
+            int calls = 0;
+            var matches = ArrayHelper.FindAll(source, value =>
+            {
+                if (calls > 0)
+                    source[calls - 1] = -1;
+                source[calls++] = value + 1;
+                return value % 4 != 0;
+            });
+
+            Assert.That(calls, Is.EqualTo(source.Length));
+            Assert.That(matches, Is.EqualTo(Enumerable.Range(0, source.Length).Where(i => i % 4 != 0).Select(i => i + 1)));
+        }
+
+        [Test]
+        public void ArrayGetRange_ValidatesWithoutOverflowAndAcceptsCovariantArrays()
+        {
+            Assert.Throws<ArgumentNullException>(() => ArrayHelper.GetRange<int>(null, 0, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ArrayHelper.GetRange(new[] { 1, 2 }, 1, int.MaxValue));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ArrayHelper.GetRange(new[] { 1, 2 }, -1, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ArrayHelper.GetRange(new[] { 1, 2 }, 1, -1));
+            Assert.That(ArrayHelper.GetRange(new[] { 1, 2 }, 2, 0), Is.Empty);
+
+            object[] covariant = new string[] { "a", "b", "c" };
+            object[] covariantRange = ArrayHelper.GetRange(covariant, 1, 2);
+            Assert.That(covariantRange, Is.EqualTo(new object[] { "b", "c" }));
+            // The copy keeps the array's element type, so it can be cast back.
+            Assert.That(covariantRange, Is.TypeOf<string[]>());
+            Assert.Throws<ArgumentOutOfRangeException>(() => ArrayHelper.GetRange(covariant, 2, 2));
+        }
+
         private static (int Index, Type Exception) SearchOutcome(Func<int> search)
         {
             try { return (search(), null); }
@@ -98,6 +150,23 @@ namespace FerryKit.Core.Tests.Functional
             ArrayHelper.Sort(values, Comparer<int>.Default);
             Assert.That(ArrayHelper.BinarySearch(values, 2), Is.EqualTo(2));
             Assert.That(ArrayHelper.BinarySearch(values, 3, Comparer<int>.Default), Is.EqualTo(3));
+        }
+
+        [Test]
+        public void ListAssignAndAppend_RejectNullCreatorBeforeMutation()
+        {
+            var list = new List<int> { 1, 2 };
+            int capacity = list.Capacity;
+            Assert.Throws<ArgumentNullException>(() => list.Assign(3, (Func<int>)null));
+            CollectionAssert.AreEqual(new[] { 1, 2 }, list);
+            Assert.Throws<ArgumentNullException>(() => list.Append(10, (Func<int>)null));
+            CollectionAssert.AreEqual(new[] { 1, 2 }, list);
+            Assert.That(list.Capacity, Is.EqualTo(capacity));
+
+            list.Assign(-1, 5);
+            Assert.That(list, Is.Empty);
+            list.Append(-1, () => 5);
+            Assert.That(list, Is.Empty);
         }
 
         [Test]

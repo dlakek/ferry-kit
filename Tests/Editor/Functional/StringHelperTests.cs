@@ -211,6 +211,40 @@ namespace FerryKit.Core.Tests.Functional
         }
 
         [Test]
+        public void ColorHelpers_ClampIntegerChannelsAndAcceptMixedChannelTypes()
+        {
+            Assert.That(CoreString.Color("x", -1, 256, 16), Is.EqualTo("<color=#00FF10>x</color>"));
+            Assert.That(CoreString.Color("x", int.MinValue, int.MaxValue, 255), Is.EqualTo("<color=#00FFFF>x</color>"));
+            // Mixing byte channels with int literals must keep resolving to a single overload.
+            byte channel = 1;
+            Assert.That(CoreString.Color("x", channel, 2, 255), Is.EqualTo("<color=#0102FF>x</color>"));
+            var sb = new StringBuilder();
+            CoreBuilder.AppendColor(sb, "x", -1, 256, 16);
+            CoreBuilder.AppendColor(sb, "y", channel, 2, 3);
+            Assert.That(sb.ToString(), Is.EqualTo("<color=#00FF10>x</color><color=#010203>y</color>"));
+        }
+
+        [Test]
+        public void RichTextAndTruncateHelpers_TolerateNullAndNonPositiveArguments()
+        {
+            Assert.That(CoreString.Bold(null), Is.EqualTo("<b></b>"));
+            Assert.That(CoreString.Sub(null), Is.EqualTo("<sub></sub>"));
+            Assert.That(CoreString.Size(null, 3), Is.EqualTo("<size=3></size>"));
+            Assert.That(CoreString.Link(null, null), Is.EqualTo("<link=></link>"));
+            Assert.That(CoreString.Color("x", (string)null), Is.EqualTo("<color=>x</color>"));
+            Assert.That(CoreString.Color(null, 1, 2, 3), Is.EqualTo("<color=#010203></color>"));
+            // The StringBuilder variants already treat null as empty through StringBuilder.Append.
+            Assert.That(CoreBuilder.AppendLink(new StringBuilder(), null, null).ToString(), Is.EqualTo(CoreString.Link(null, null)));
+
+            Assert.That(CoreString.Truncate("abcdef", 0), Is.Empty);
+            Assert.That(CoreString.Truncate("abcdef", -1), Is.Empty);
+            Assert.That(CoreString.Truncate("abcdef".AsSpan(), int.MinValue), Is.Empty);
+            Assert.That(CoreString.Truncate("abcdef", 3, null), Is.EqualTo("abc"));
+            Assert.That(CoreString.Truncate("abcdef".AsSpan(), 3, null), Is.EqualTo("abc"));
+            Assert.That(CoreString.Truncate((string)null, -1), Is.Null);
+        }
+
+        [Test]
         public void SpanAndCaseHelpers_HandleBoundariesAndQuotedSeparators()
         {
             Assert.That(CoreString.TrimQuotes("\"a\"".AsSpan()).ToString(), Is.EqualTo("a"));

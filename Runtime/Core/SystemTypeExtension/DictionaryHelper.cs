@@ -6,39 +6,46 @@ namespace FerryKit.Core
 {
     public static class DictionaryHelper
     {
+        // The ForEach overloads drive the enumerator without foreach: its try/finally would stop Mono from inlining them,
+        // and these enumerators' Dispose does nothing.
         [MethodImpl(Opt.Inline)]
         public static void ForEach<TKey, TValue>(this Dictionary<TKey, TValue> collection, Action<KeyValuePair<TKey, TValue>> action)
         {
-            foreach (var e in collection)
+            var e = collection.GetEnumerator();
+            while (e.MoveNext())
             {
-                action(e);
+                action(e.Current);
             }
         }
 
         [MethodImpl(Opt.Inline)]
         public static void ForEach<TKey, TValue>(this Dictionary<TKey, TValue> collection, Action<TKey, TValue> action)
         {
-            foreach (var e in collection)
+            var e = collection.GetEnumerator();
+            while (e.MoveNext())
             {
-                action(e.Key, e.Value);
+                var pair = e.Current;
+                action(pair.Key, pair.Value);
             }
         }
 
         [MethodImpl(Opt.Inline)]
         public static void ForEach<TKey, TValue>(this Dictionary<TKey, TValue>.KeyCollection collection, Action<TKey> action)
         {
-            foreach (var e in collection)
+            var e = collection.GetEnumerator();
+            while (e.MoveNext())
             {
-                action(e);
+                action(e.Current);
             }
         }
 
         [MethodImpl(Opt.Inline)]
         public static void ForEach<TKey, TValue>(this Dictionary<TKey, TValue>.ValueCollection collection, Action<TValue> action)
         {
-            foreach (var e in collection)
+            var e = collection.GetEnumerator();
+            while (e.MoveNext())
             {
-                action(e);
+                action(e.Current);
             }
         }
 

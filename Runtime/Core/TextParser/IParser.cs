@@ -5,6 +5,7 @@ namespace FerryKit.Core
 {
     /// <summary>
     /// Provides value parsing through a struct-constrained default-policy path.
+    /// Parsers are passed by value and copied between calls, for example for each dictionary entry, so keep them stateless.
     /// </summary>
     public interface IParser<T>
     {
@@ -14,6 +15,7 @@ namespace FerryKit.Core
 
     /// <summary>
     /// Provides value parsing through a struct-constrained explicit-policy path.
+    /// Parsers are passed by value and copied between calls, for example for each dictionary entry, so keep them stateless.
     /// </summary>
     public interface IParser<T, P> where P : struct, IParsePolicy
     {

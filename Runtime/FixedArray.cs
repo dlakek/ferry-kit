@@ -6,6 +6,10 @@ using UnityEngine;
 
 namespace FerryKit
 {
+    /// <summary>
+    /// Up to 2 unmanaged values stored inline. Unity serializes the values only when it supports <typeparamref name="T"/>:
+    /// <see cref="DateTime"/> and enums wider than 32 bits parse, but a serialized array of them keeps its count and loses its values.
+    /// </summary>
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
     public struct FixedArray2<T> : ITryParsable where T : unmanaged
@@ -25,6 +29,10 @@ namespace FerryKit
         [MethodImpl(Opt.Inline)] public bool TryParse<P>(ref LineReader<P> reader) where P : struct, IParsePolicy => reader.TryReadNext(out var cell) && TryParse(cell, reader.Policy);
     }
 
+    /// <summary>
+    /// Up to 3 unmanaged values stored inline. Unity serializes the values only when it supports <typeparamref name="T"/>:
+    /// <see cref="DateTime"/> and enums wider than 32 bits parse, but a serialized array of them keeps its count and loses its values.
+    /// </summary>
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
     public struct FixedArray3<T> : ITryParsable where T : unmanaged
@@ -45,6 +53,10 @@ namespace FerryKit
         [MethodImpl(Opt.Inline)] public bool TryParse<P>(ref LineReader<P> reader) where P : struct, IParsePolicy => reader.TryReadNext(out var cell) && TryParse(cell, reader.Policy);
     }
 
+    /// <summary>
+    /// Up to 4 unmanaged values stored inline. Unity serializes the values only when it supports <typeparamref name="T"/>:
+    /// <see cref="DateTime"/> and enums wider than 32 bits parse, but a serialized array of them keeps its count and loses its values.
+    /// </summary>
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
     public struct FixedArray4<T> : ITryParsable where T : unmanaged
@@ -66,6 +78,10 @@ namespace FerryKit
         [MethodImpl(Opt.Inline)] public bool TryParse<P>(ref LineReader<P> reader) where P : struct, IParsePolicy => reader.TryReadNext(out var cell) && TryParse(cell, reader.Policy);
     }
 
+    /// <summary>
+    /// Up to 5 unmanaged values stored inline. Unity serializes the values only when it supports <typeparamref name="T"/>:
+    /// <see cref="DateTime"/> and enums wider than 32 bits parse, but a serialized array of them keeps its count and loses its values.
+    /// </summary>
     [Serializable]
     [StructLayout(LayoutKind.Sequential)]
     public struct FixedArray5<T> : ITryParsable where T : unmanaged

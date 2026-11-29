@@ -29,7 +29,7 @@ namespace FerryKit.Core
         {
             if (typeof(T) == typeof(int)) return TryCast(span.TryToInt(out int vInt), vInt, out result);
             if (typeof(T) == typeof(float)) return TryCast(span.TryToFloat(out float vFloat), vFloat, out result);
-            if (typeof(T) == typeof(string)) return TryCast(span.TryToStr(out string vStr), vStr, out result);
+            if (typeof(T) == typeof(string)) return TryCast(true, span.ToStr(policy.EscapeMode), out result);
             if (typeof(T) == typeof(bool)) return TryCast(span.TryToBool(out bool vBool), vBool, out result);
             if (typeof(T) == typeof(long)) return TryCast(span.TryToLong(out long vLong), vLong, out result);
             if (typeof(T) == typeof(double)) return TryCast(span.TryToDouble(out double vDouble), vDouble, out result);
@@ -51,7 +51,8 @@ namespace FerryKit.Core
             where TParser : struct, IParser<T, P>
             => parser.TryParse(span, policy, out result);
 
-        // Enum flags joined with '|'.
+        // Enum flags joined with '|'. The separator is fixed rather than a policy member so custom policy structs stay source compatible;
+        // sets and dictionaries of combined flags need a policy whose SetSep or DictSep is not '|' (see IParsePolicy).
         [MethodImpl(Opt.Inline)]
         private static T ToEnumImpl<T, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy
         {

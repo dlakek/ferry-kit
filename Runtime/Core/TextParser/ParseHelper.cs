@@ -15,6 +15,7 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static T To<T>(this ReadOnlySpan<char> span) => span.ToImpl<T, DefaultPolicy>(default);
         [MethodImpl(Opt.Inline)] public static T To<T, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy => span.ToImpl<T, P>(policy);
         [MethodImpl(Opt.Inline)] public static T ToEnum<T>(this ReadOnlySpan<char> span) where T : struct, Enum => span.ToEnumImpl<T, DefaultPolicy>(default);
+        [MethodImpl(Opt.Inline)] public static T ToEnum<T, P>(this ReadOnlySpan<char> span, P policy) where T : struct, Enum where P : struct, IParsePolicy => span.ToEnumImpl<T, P>(policy);
         [MethodImpl(Opt.Inline)] public static T[] ToArray<T>(this ReadOnlySpan<char> span) => span.ToArrayImpl<T, DefaultPolicy, Parser<T, DefaultPolicy>>(default, default);
         [MethodImpl(Opt.Inline)] public static T[] ToArray<T, P>(this ReadOnlySpan<char> span, P policy) where P : struct, IParsePolicy => span.ToArrayImpl<T, P, Parser<T, P>>(policy, default);
         [MethodImpl(Opt.Inline)] public static List<T> ToList<T>(this ReadOnlySpan<char> span) => span.ToListImpl<T, DefaultPolicy, Parser<T, DefaultPolicy>>(default, default);
@@ -30,6 +31,7 @@ namespace FerryKit.Core
         [MethodImpl(Opt.Inline)] public static bool TryTo<T>(this ReadOnlySpan<char> span, out T result) => span.TryToImpl<T, DefaultPolicy>(default, out result);
         [MethodImpl(Opt.Inline)] public static bool TryTo<T, P>(this ReadOnlySpan<char> span, out T result, P policy) where P : struct, IParsePolicy => span.TryToImpl(policy, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToEnum<T>(this ReadOnlySpan<char> span, out T result) where T : struct, Enum => span.TryToEnumImpl<T, DefaultPolicy>(default, out result);
+        [MethodImpl(Opt.Inline)] public static bool TryToEnum<T, P>(this ReadOnlySpan<char> span, out T result, P policy) where T : struct, Enum where P : struct, IParsePolicy => span.TryToEnumImpl(policy, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToArray<T>(this ReadOnlySpan<char> span, out T[] result) => span.TryToArrayImpl<T, DefaultPolicy, Parser<T, DefaultPolicy>>(default, default, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToArray<T, P>(this ReadOnlySpan<char> span, out T[] result, P policy) where P : struct, IParsePolicy => span.TryToArrayImpl<T, P, Parser<T, P>>(policy, default, out result);
         [MethodImpl(Opt.Inline)] public static bool TryToList<T>(this ReadOnlySpan<char> span, out List<T> result) => span.TryToListImpl<T, DefaultPolicy, Parser<T, DefaultPolicy>>(default, default, out result);

@@ -4,6 +4,12 @@ namespace FerryKit.Core
     /// Defines separators and parsing behavior for struct-constrained parser paths.
     /// Using a struct policy avoids interface boxing in the generic APIs.
     /// </summary>
+    /// <remarks>
+    /// Enum flags are always joined with <c>'|'</c>, which the default <see cref="SetSep"/> and <see cref="DictSep"/> also use.
+    /// A set or dictionary cell under the default separators therefore splits <c>A|B</c> into separate elements;
+    /// to store combined flags in one element, use a policy whose set or dictionary separator is not <c>'|'</c>,
+    /// for example <c>new CustomPolicy(setSep: '/', dictSep: '/')</c>.
+    /// </remarks>
     public interface IParsePolicy
     {
         char ColSep { get; }
