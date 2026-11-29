@@ -290,11 +290,6 @@ namespace FerryKit.Core
         private static class Compare<TMode>
         {
             public static readonly StringComparer Comparer = typeof(TMode) == typeof(IgnoreCaseMode) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-            public static StringComparison Comparison
-            {
-                [MethodImpl(Opt.Inline)]
-                get => typeof(TMode) == typeof(IgnoreCaseMode) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            }
         }
 
         private static class StringCache<T, TMode> where T : struct, Enum
@@ -341,7 +336,7 @@ namespace FerryKit.Core
                     if (name.Length != key.Length)
                         continue;
 
-                    // The caller rejects empty keys, so the first characters can be compared before the whole name.
+                    // Enum names are never empty, so a key of the same length has a first character to compare before the whole name.
                     bool equals = typeof(TMode) == typeof(OrdinalMode)
                         ? name[0] == key[0] && key.SequenceEqual(name.AsSpan())
                         : key.Equals(name, StringComparison.OrdinalIgnoreCase);
@@ -358,7 +353,6 @@ namespace FerryKit.Core
             [MethodImpl(Opt.Inline)]
             private static bool BinarySearch(ReadOnlySpan<char> key, out T result)
             {
-                var comp = Compare<TMode>.Comparison;
                 var names = NameCache<T>.Values;
                 var indices = _indices;
                 int found = -1;
@@ -379,7 +373,7 @@ namespace FerryKit.Core
                     {
                         high = middle - 1;
                     }
-                    else if (comp == StringComparison.OrdinalIgnoreCase)
+                    else if (typeof(TMode) == typeof(IgnoreCaseMode))
                     {
                         found = index;
                         high = middle - 1;
